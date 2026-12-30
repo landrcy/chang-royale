@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="paper">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Chang Royale</title>
+  <meta name="description" content="Minimalist Paper &amp; Ink real-time tactical arena battler." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css?v=1" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <main class="stage-frame">
+      <!-- Top Title Bar (shown on Title screen, zero overlap over arena towers) -->
+      <header id="titleBar" class="battle-hud title-bar">
+        <div class="arena-pill-inline" id="arenaPill">
+          <span id="arenaRank">ARENA I</span>
+          <span class="dot">·</span>
+          <span id="arenaName">DRAFTING ROOM</span>
+          <span class="sep">|</span>
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4zM7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3"/></svg>
+          <span id="trophyCount">0</span>
+        </div>
+        <div class="hud-actions">
+          <button id="btnThemeTitle" class="icon-btn" type="button" aria-label="Toggle Paper or Ink theme" title="Paper / Ink Theme">
+            <svg class="ico ico-theme-ink" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+            <svg class="ico ico-theme-paper" viewBox="0 0 24 24" hidden><circle cx="12" cy="12" r="5"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+          </button>
+          <button id="btnMuteTitle" class="icon-btn" type="button" aria-label="Toggle sound" title="Sound">
+            <svg class="ico ico-sound-on" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+            <svg class="ico ico-sound-off" viewBox="0 0 24 24" hidden><path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Top Battle Bar (shown during active match) -->
+      <header id="battleHud" class="battle-hud" hidden>
+        <div class="hud-left">
+          <div class="crown-tally" aria-label="Crown score">
+            <span class="crown-side player">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h16l1-10-5 4-4-7-4 7-5-4 1 10z"/></svg>
+              <span id="playerCrowns">0</span>
+            </span>
+            <span class="crown-sep">:</span>
+            <span class="crown-side enemy">
+              <span id="enemyCrowns">0</span>
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h16l1-10-5 4-4-7-4 7-5-4 1 10z"/></svg>
+            </span>
+          </div>
+          <span id="enemyDeckLabel" class="opp-tag">BEATDOWN</span>
+        </div>
+
+        <div class="hud-center">
+          <span id="clockBadge" class="clock-badge">3:00</span>
+          <span id="phaseBadge" class="phase-badge" hidden>2×</span>
+        </div>
+
+        <div class="hud-actions">
+          <button id="btnPause" class="icon-btn" type="button" aria-label="Pause match" title="Pause (Space)">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>
+          </button>
+          <button id="btnThemeHud" class="icon-btn" type="button" aria-label="Toggle Paper or Ink theme" title="Paper / Ink Theme">
+            <svg class="ico ico-theme-ink" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+            <svg class="ico ico-theme-paper" viewBox="0 0 24 24" hidden><circle cx="12" cy="12" r="5"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+          </button>
+          <button id="btnMuteHud" class="icon-btn" type="button" aria-label="Toggle sound" title="Sound">
+            <svg class="ico ico-sound-on" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+            <svg class="ico ico-sound-off" viewBox="0 0 24 24" hidden><path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Live 2.5D Architectural Arena Canvas -->
+      <div class="arena-wrap">
+        <canvas id="arenaCanvas" aria-label="Chang Royale Battle Arena"></canvas>
+
+        <!-- Title Overlay (live arena visible behind) -->
+        <section id="titleOverlay" class="overlay title-overlay" aria-label="Title menu">
+          <div class="title-center-card">
+            <div class="brand-lockup">
+              <div class="monogram" aria-hidden="true">C</div>
+              <h1>CHANG ROYALE</h1>
+            </div>
+
+            <div class="mode-strip" role="tablist" aria-label="Match mode">
+              <button class="mode-btn" data-mode="standard" role="tab" type="button">STANDARD</button>
+              <button class="mode-btn" data-mode="double" role="tab" type="button">2× ELIXIR</button>
+              <button class="mode-btn" data-mode="draft" role="tab" type="button">DRAFT</button>
+            </div>
+
+            <div class="title-actions">
+              <button id="btnBattle" class="btn-primary" type="button">BATTLE</button>
+              <button id="btnDeck" class="btn-secondary" type="button">
+                <span>DECK</span>
+                <span id="titleAvgElixir" class="mono-tag">3.9</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Draft Picker Overlay (4 quick picks) -->
+        <section id="draftOverlay" class="overlay modal-overlay" hidden aria-label="Draft card selection">
+          <div class="sheet draft-sheet">
+            <div class="sheet-head">
+              <div>
+                <div class="sheet-kicker">DRAFT MODE</div>
+                <h2 id="draftHeading">PICK 1 OF 4</h2>
+              </div>
+              <button id="btnDraftCancel" class="icon-btn" type="button" aria-label="Cancel draft">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              </button>
+            </div>
+            <p class="draft-note">Chosen card joins your deck. Other goes to opponent.</p>
+            <div id="draftChoices" class="draft-choices"></div>
+          </div>
+        </section>
+
+        <!-- Deck Builder Overlay -->
+        <section id="deckOverlay" class="overlay modal-overlay" hidden aria-label="Deck builder">
+          <div class="sheet deck-sheet">
+            <div class="sheet-head">
+              <div class="deck-head-left">
+                <h2>DECK</h2>
+                <span class="elixir-avg">AVG <strong id="deckAvgElixir">3.9</strong></span>
+              </div>
+              <div class="deck-head-actions">
+                <button id="btnRandomDeck" class="btn-mini" type="button">RANDOM</button>
+                <button id="btnDeckDone" class="btn-mini primary" type="button">DONE</button>
+              </div>
+            </div>
+
+            <div id="deckActiveGrid" class="deck-grid" aria-label="Active 8-card deck"></div>
+
+            <div id="cardInspector" class="card-inspector">
+              <div class="insp-top">
+                <strong id="inspName">Knight</strong>
+                <span id="inspRole" class="insp-role">Vanguard · 3 Elixir</span>
+              </div>
+              <div id="inspDesc" class="insp-desc">Reliable armored melee fighter. Tough for 3 elixir.</div>
+              <div id="inspStats" class="insp-stats"></div>
+            </div>
+
+            <div class="section-rule">
+              <span>COLLECTION</span>
+              <span id="swapHint" class="swap-hint">Tap card to inspect or swap</span>
+            </div>
+
+            <div id="deckCollectionGrid" class="collection-grid" aria-label="Card collection"></div>
+
+            <div class="deck-footer">
+              <span class="footer-label">AI TIER</span>
+              <div class="tier-strip" id="aiTierStrip">
+                <button class="tier-btn" data-tier="auto" type="button">AUTO</button>
+                <button class="tier-btn" data-tier="chill" type="button">CHILL</button>
+                <button class="tier-btn" data-tier="tactical" type="button">TACTICAL</button>
+                <button class="tier-btn" data-tier="grand" type="button">GRAND</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Pause Overlay -->
+        <section id="pauseOverlay" class="overlay modal-overlay" hidden aria-label="Paused">
+          <div class="sheet compact-sheet">
+            <h2>PAUSED</h2>
+            <div class="compact-actions">
+              <button id="btnResume" class="btn-primary" type="button">RESUME</button>
+              <button id="btnForfeit" class="btn-secondary" type="button">EXIT TO MENU</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Match Result Overlay -->
+        <section id="resultOverlay" class="overlay modal-overlay" hidden aria-label="Match result">
+          <div class="sheet result-sheet">
+            <div id="resultKicker" class="sheet-kicker">THREE-CROWN VICTORY</div>
+            <h2 id="resultTitle">VICTORY</h2>
+            <div class="result-crowns">
+              <span id="resPlayerCrowns" class="res-num player">3</span>
+              <span class="res-dash">—</span>
+              <span id="resEnemyCrowns" class="res-num enemy">1</span>
+            </div>
+            <div id="resultTrophy" class="result-trophy">+30 TROPHIES</div>
+            <div id="resultStats" class="result-stats"></div>
+            <div class="compact-actions">
+              <button id="btnRematch" class="btn-primary" type="button">REMATCH</button>
+              <button id="btnResultMenu" class="btn-secondary" type="button">MENU</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Bottom Battle Dock (Elixir + Next + 4 Drafting Cards) -->
+      <footer id="battleDock" class="battle-dock" hidden>
+        <div class="elixir-row">
+          <div class="elixir-num" id="elixirValue">5</div>
+          <div class="elixir-track" aria-label="Elixir">
+            <div class="elixir-fill" id="elixirFill"></div>
+            <div class="elixir-ticks" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span>
+              <span></span><span></span><span></span><span></span>
+            </div>
+          </div>
+          <div class="elixir-rate" id="elixirRate">1×</div>
+        </div>
+
+        <div class="hand-row">
+          <div class="next-slot" aria-label="Next card">
+            <span class="next-label">NEXT</span>
+            <div id="nextCardBox" class="next-card-box"></div>
+          </div>
+          <div id="handCards" class="hand-cards"></div>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Floating Drag Ghost (shown while dragging card onto arena) -->
+  <div id="dragGhost" class="drag-ghost" hidden></div>
+
+  <script src="js/cards.js?v=1"></script>
+  <script src="js/audio.js?v=1"></script>
+  <script src="js/engine.js?v=1"></script>
+  <script src="js/renderer.js?v=1"></script>
+  <script src="js/app.js?v=1"></script>
+</body>
+</html>

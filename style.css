@@ -1,0 +1,1194 @@
+/* ==========================================================================
+   Chang Royale — Minimalist Paper & Ink Design System
+   Zero AI-slop gradients, hard hairline geometry, flat offset ink shadows
+   ========================================================================== */
+
+:root,
+[data-theme="paper"] {
+  --bg: #eceae2;
+  --surface: #f5f4ef;
+  --card: #fbfaf6;
+  --card-alt: #f0eee6;
+  --ink: #16171a;
+  --ink-soft: rgba(22, 23, 26, 0.56);
+  --ink-faint: rgba(22, 23, 26, 0.16);
+  --player: #1d4ed8;
+  --enemy: #dc2626;
+  --elixir: #6d28d9;
+  --elixir-bg: #e5e1ee;
+  --gold: #b45309;
+  --shadow: #16171a;
+  --scrim: rgba(245, 244, 239, 0.72);
+}
+
+[data-theme="ink"] {
+  --bg: #0c0e12;
+  --surface: #13161e;
+  --card: #1a1e28;
+  --card-alt: #212633;
+  --ink: #e5e7eb;
+  --ink-soft: rgba(229, 231, 235, 0.58);
+  --ink-faint: rgba(229, 231, 235, 0.16);
+  --player: #38bdf8;
+  --enemy: #f87171;
+  --elixir: #a78bfa;
+  --elixir-bg: #241f35;
+  --gold: #f59e0b;
+  --shadow: #050608;
+  --scrim: rgba(17, 19, 24, 0.76);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Subtle architectural drafting backdrop on desktop margins */
+body {
+  background-image:
+    linear-gradient(to right, var(--ink-faint) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--ink-faint) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.app-shell {
+  width: 100%;
+  height: 100dvh;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+}
+
+.stage-frame {
+  position: relative;
+  width: 100%;
+  max-width: 472px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-left: 1.5px solid var(--ink);
+  border-right: 1.5px solid var(--ink);
+  overflow: hidden;
+}
+
+@media (max-width: 474px) {
+  .stage-frame {
+    max-width: 100%;
+    border-left: none;
+    border-right: none;
+  }
+}
+
+/* Icons */
+.ico {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  display: block;
+  flex-shrink: 0;
+}
+
+/* Buttons */
+button {
+  font-family: inherit;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  border-radius: 0;
+}
+
+.icon-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--card);
+  border: 1.5px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--shadow);
+  transition: transform 100ms ease, box-shadow 100ms ease, background 120ms ease;
+}
+
+.icon-btn:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--shadow);
+}
+
+.btn-primary,
+.btn-secondary {
+  height: 44px;
+  padding: 0 18px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 1.5px solid var(--ink);
+  box-shadow: 3px 3px 0 var(--shadow);
+  transition: transform 100ms ease, box-shadow 100ms ease;
+}
+
+.btn-primary {
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.btn-secondary {
+  background: var(--card);
+  color: var(--ink);
+}
+
+.btn-primary:active,
+.btn-secondary:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 var(--shadow);
+}
+
+.btn-mini {
+  height: 30px;
+  padding: 0 11px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  background: var(--card);
+  border: 1.5px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--shadow);
+}
+
+.btn-mini.primary {
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.btn-mini:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--shadow);
+}
+
+.mono-tag {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 6px;
+  background: var(--elixir-bg);
+  color: var(--elixir);
+  border: 1px solid var(--ink);
+}
+
+/* ==========================================================================
+   Top Battle HUD
+   ========================================================================== */
+.battle-hud {
+  height: 44px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--surface);
+  border-bottom: 1.5px solid var(--ink);
+  flex-shrink: 0;
+  z-index: 5;
+}
+
+.hud-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.crown-tally {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  background: var(--card);
+  border: 1.5px solid var(--ink);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.crown-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.crown-side .ico {
+  width: 14px;
+  height: 14px;
+}
+
+.crown-side.player {
+  color: var(--player);
+}
+
+.crown-side.enemy {
+  color: var(--enemy);
+}
+
+.crown-sep {
+  color: var(--ink-soft);
+}
+
+.opp-tag {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 96px;
+}
+
+@media (max-width: 380px) {
+  .opp-tag {
+    display: none;
+  }
+}
+
+.hud-center {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.clock-badge {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 3px 9px;
+  background: var(--card);
+  border: 1.5px solid var(--ink);
+}
+
+.clock-badge.urgent {
+  color: var(--enemy);
+  border-color: var(--enemy);
+}
+
+.phase-badge {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 6px;
+  background: var(--elixir);
+  color: #ffffff;
+  border: 1.5px solid var(--ink);
+}
+
+.phase-badge.overtime {
+  background: var(--enemy);
+}
+
+.hud-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ==========================================================================
+   Arena Canvas Container
+   ========================================================================== */
+.arena-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+#arenaCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+/* ==========================================================================
+   Overlays (Title, Deck, Draft, Pause, Result)
+   ========================================================================== */
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+}
+
+.title-overlay {
+  justify-content: flex-end;
+  padding: 14px;
+  pointer-events: none;
+}
+
+.arena-pill-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 9px;
+  background: var(--card);
+  border: 1.5px solid var(--ink);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.arena-pill-inline .ico {
+  width: 13px;
+  height: 13px;
+  color: var(--gold);
+}
+
+.arena-pill-inline .dot,
+.arena-pill-inline .sep {
+  color: var(--ink-soft);
+}
+
+.title-center-card {
+  margin: 0 0 12px;
+  padding: 18px 16px 16px;
+  background: var(--surface);
+  border: 1.5px solid var(--ink);
+  box-shadow: 4px 4px 0 var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  pointer-events: auto;
+}
+
+.brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.monogram {
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  flex-shrink: 0;
+}
+
+.brand-lockup h1 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1;
+}
+
+.mode-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border: 1.5px solid var(--ink);
+  background: var(--card);
+}
+
+.mode-btn {
+  height: 34px;
+  border: none;
+  border-right: 1.5px solid var(--ink);
+  background: transparent;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--ink-soft);
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.mode-btn:last-child {
+  border-right: none;
+}
+
+.mode-btn.active {
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.title-actions {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 10px;
+}
+
+/* Modal Sheets */
+.modal-overlay {
+  background: var(--scrim);
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+
+.sheet {
+  width: 100%;
+  max-height: 100%;
+  background: var(--surface);
+  border: 1.5px solid var(--ink);
+  box-shadow: 4px 4px 0 var(--shadow);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.compact-sheet {
+  max-width: 300px;
+  text-align: center;
+  padding: 20px 18px;
+  gap: 16px;
+}
+
+.compact-sheet h2,
+.result-sheet h2,
+.sheet-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.compact-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sheet-kicker {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--ink-soft);
+}
+
+/* ==========================================================================
+   Deck Builder Sheet
+   ========================================================================== */
+.deck-sheet {
+  height: 100%;
+}
+
+.deck-head-left {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.elixir-avg {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.elixir-avg strong {
+  color: var(--elixir);
+  font-size: 13px;
+}
+
+.deck-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.deck-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.collection-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  overflow-y: auto;
+  padding: 2px 2px 4px 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  align-content: start;
+}
+
+.deck-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 4px 5px;
+  min-height: 70px;
+  background: var(--card);
+  border: 1.5px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--shadow);
+  text-align: center;
+  transition: transform 90ms ease, background 120ms ease;
+}
+
+.deck-card.selected {
+  background: var(--ink);
+  color: var(--surface);
+  transform: translate(-1px, -2px);
+}
+
+.deck-card.swap-target {
+  border-color: var(--player);
+  box-shadow: 2px 2px 0 var(--player);
+}
+
+.deck-card .cost-pip {
+  position: absolute;
+  top: -1.5px;
+  left: -1.5px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--elixir);
+  color: #ffffff;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  font-weight: 700;
+  border-right: 1.5px solid var(--ink);
+  border-bottom: 1.5px solid var(--ink);
+}
+
+.deck-card .sig-mark {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.deck-card.selected .sig-mark {
+  color: #fde68a;
+}
+
+.deck-card .card-svg {
+  width: 24px;
+  height: 24px;
+  margin-top: 8px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.deck-card .card-title {
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.1;
+  margin-top: 4px;
+  letter-spacing: -0.01em;
+}
+
+.card-inspector {
+  padding: 8px 10px;
+  background: var(--card-alt);
+  border: 1.5px solid var(--ink);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.insp-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.insp-role {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.insp-desc {
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--ink-soft);
+}
+
+.insp-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+.section-rule {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding-top: 4px;
+  border-top: 1px solid var(--ink-faint);
+  color: var(--ink-soft);
+  flex-shrink: 0;
+}
+
+.swap-hint {
+  font-weight: 500;
+}
+
+.deck-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1.5px solid var(--ink);
+  flex-shrink: 0;
+}
+
+.footer-label {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ink-soft);
+}
+
+.tier-strip {
+  display: inline-flex;
+  border: 1.5px solid var(--ink);
+  background: var(--card);
+}
+
+.tier-btn {
+  height: 26px;
+  padding: 0 8px;
+  border: none;
+  border-right: 1px solid var(--ink);
+  background: transparent;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.tier-btn:last-child {
+  border-right: none;
+}
+
+.tier-btn.active {
+  background: var(--ink);
+  color: var(--surface);
+}
+
+/* ==========================================================================
+   Draft Picker Sheet
+   ========================================================================== */
+.draft-sheet {
+  max-width: 380px;
+  padding: 16px;
+}
+
+.draft-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.draft-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.draft-pick-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 10px 14px;
+  background: var(--card);
+  border: 1.5px solid var(--ink);
+  box-shadow: 3px 3px 0 var(--shadow);
+  text-align: center;
+  transition: transform 100ms ease, background 120ms ease;
+}
+
+.draft-pick-card:hover {
+  background: var(--card-alt);
+}
+
+.draft-pick-card:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 var(--shadow);
+}
+
+.draft-pick-card .cost-pip {
+  position: absolute;
+  top: -1.5px;
+  left: -1.5px;
+  min-width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--elixir);
+  color: #ffffff;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  font-weight: 700;
+  border-right: 1.5px solid var(--ink);
+  border-bottom: 1.5px solid var(--ink);
+}
+
+.draft-pick-card .card-svg {
+  width: 38px;
+  height: 38px;
+  margin-top: 6px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.draft-pick-card .pick-name {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.draft-pick-card .pick-role {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.draft-pick-card .pick-desc {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--ink-soft);
+}
+
+/* ==========================================================================
+   Match Result Sheet
+   ========================================================================== */
+.result-sheet {
+  max-width: 330px;
+  text-align: center;
+  padding: 20px 18px;
+  gap: 12px;
+}
+
+.result-sheet h2 {
+  font-size: 28px;
+  letter-spacing: 0.08em;
+}
+
+.result-crowns {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 32px;
+  font-weight: 700;
+}
+
+.res-num.player {
+  color: var(--player);
+}
+
+.res-num.enemy {
+  color: var(--enemy);
+}
+
+.res-dash {
+  color: var(--ink-soft);
+}
+
+.result-trophy {
+  align-self: center;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  background: var(--card);
+  border: 1.5px solid var(--ink);
+}
+
+.result-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 8px 0;
+  border-top: 1px solid var(--ink-faint);
+  border-bottom: 1px solid var(--ink-faint);
+  font-family: "JetBrains Mono", monospace;
+}
+
+.stat-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stat-cell span {
+  font-size: 9px;
+  color: var(--ink-soft);
+}
+
+.stat-cell strong {
+  font-size: 12px;
+}
+
+/* ==========================================================================
+   Bottom Battle Dock (Elixir + Next + 4 Drafting Cards)
+   ========================================================================== */
+.battle-dock {
+  background: var(--surface);
+  border-top: 1.5px solid var(--ink);
+  padding: 7px 10px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex-shrink: 0;
+  z-index: 6;
+}
+
+.elixir-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.elixir-num {
+  width: 24px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--elixir);
+  color: #ffffff;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1.5px solid var(--ink);
+  flex-shrink: 0;
+}
+
+.elixir-track {
+  position: relative;
+  flex: 1 1 auto;
+  height: 14px;
+  background: var(--elixir-bg);
+  border: 1.5px solid var(--ink);
+  overflow: hidden;
+}
+
+.elixir-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 50%;
+  background: var(--elixir);
+  transition: width 60ms linear;
+}
+
+.elixir-ticks {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  pointer-events: none;
+}
+
+.elixir-ticks span {
+  border-right: 1px solid rgba(22, 23, 26, 0.25);
+}
+
+.elixir-rate {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  min-width: 22px;
+  text-align: right;
+}
+
+.elixir-rate.boosted {
+  color: var(--elixir);
+}
+
+.hand-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.next-slot {
+  width: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.next-label {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ink-soft);
+}
+
+.next-card-box {
+  width: 100%;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background: var(--card-alt);
+  border: 1.5px dashed var(--ink-soft);
+  padding: 4px 2px;
+}
+
+.next-card-box .card-svg {
+  width: 19px;
+  height: 19px;
+  stroke: var(--ink-soft);
+  fill: none;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.next-card-box .next-cost {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--elixir);
+}
+
+.hand-cards {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.hand-card {
+  position: relative;
+  height: 76px;
+  padding: 6px 2px 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--card);
+  border: 1.5px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--shadow);
+  touch-action: none;
+  overflow: hidden;
+  transition: transform 100ms ease, box-shadow 100ms ease;
+}
+
+.hand-card.selected {
+  transform: translateY(-6px);
+  border-color: var(--player);
+  box-shadow: 3px 5px 0 var(--player);
+}
+
+.hand-card.unaffordable {
+  opacity: 0.65;
+}
+
+.hand-card .ready-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(109, 40, 217, 0.14);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.hand-card .cost-pip {
+  position: absolute;
+  top: -1.5px;
+  left: -1.5px;
+  min-width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--elixir);
+  color: #ffffff;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  font-weight: 700;
+  border-right: 1.5px solid var(--ink);
+  border-bottom: 1.5px solid var(--ink);
+  z-index: 2;
+}
+
+.hand-card .hotkey-pip {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  z-index: 2;
+}
+
+.hand-card .sig-dot {
+  position: absolute;
+  bottom: 19px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  background: var(--gold);
+  z-index: 2;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .hand-card .hotkey-pip {
+    display: none;
+  }
+}
+
+.hand-card .card-svg {
+  width: 25px;
+  height: 25px;
+  margin-top: 9px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  position: relative;
+  z-index: 1;
+}
+
+.hand-card .card-name {
+  font-size: 9.4px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.05;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  padding: 0 2px;
+  position: relative;
+  z-index: 1;
+}
+
+/* Floating Drag Ghost */
+.drag-ghost {
+  position: fixed;
+  width: 54px;
+  height: 62px;
+  pointer-events: none;
+  z-index: 50;
+  transform: translate(-50%, -85%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background: var(--card);
+  border: 1.5px solid var(--player);
+  box-shadow: 3px 3px 0 var(--shadow);
+}
+
+.drag-ghost .card-svg {
+  width: 24px;
+  height: 24px;
+  stroke: var(--player);
+  fill: none;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.drag-ghost span {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9px;
+  font-weight: 700;
+}
