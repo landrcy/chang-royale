@@ -168,12 +168,33 @@ function addSculptedEye(parent, x, y, z, radius, irisMat, scleraMat, pupilMat, b
   }
 }
 
+function clamp01(v) {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function smoothstep01(t) {
+  const x = clamp01(t);
+  return x * x * (3 - 2 * x);
+}
+
 /**
  * Wraps a rig with cached original emissive values so setHitFlash(active)
  * performs zero allocations per call, while letting dynamic glowing materials
- * stay synchronized via updateBaseEmissive().
+ * stay synchronized via setDynamicEmissive(), and provides silky-smooth
+ * animation blending (moveBlend, frozenTimer pause, eased recoil, elastic spawnSquash).
  */
-function finalizeRig(root, headHeight, animateFn) {
+function finalizeRig(root, headHeight, animateFn, opts = {}) {
+  const baseScale = opts.baseScale || 1.0;
+
+  // Move all built geometry under an internal scaleRoot so baseScale and
+  // elastic spawnSquash are never overwritten by external root.scale updates.
+  const scaleRoot = new THREE.Group();
+  while (root.children.length > 0) {
+    scaleRoot.add(root.children[0]);
+  }
+  scaleRoot.scale.setScalar(baseScale);
+  root.add(scaleRoot);
+
   const seen = new Set();
   const hitEntries = [];
   const matToEntry = new Map();
@@ -225,11 +246,127 @@ function finalizeRig(root, headHeight, animateFn) {
     }
   };
 
+  // Persistent per-rig animation smoothing state (zero per-frame allocations)
+  let initialized = false;
+  let localT = 0;
+  let animSpeed = 1;
+  let smoothWalk = 0;
+  let lastRawWalk = 0;
+  let smoothMove = 0;
+  let smoothWing = 0;
+  let lastRawWing = 0;
+  let smoothRec = 0;
+  let curSquash = 0;
+
+  const ctx = {
+    dt: 0.016,
+    effDt: 0.016,
+    animT: 0,
+    walkPhase: 0,
+    moveBlend: 0,
+    wingPhase: 0,
+    recoil: 0,
+    rawRecoil: 0,
+    frozen: 0,
+    setDynEmissive: setDynamicEmissive,
+  };
+
   const safeAnimate = (u, dt, animT) => {
     const state = u || {};
     const safeDt = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.1) : 0.016;
     const safeT = Number.isFinite(animT) ? animT : 0;
-    animateFn(state, safeDt, safeT, setDynamicEmissive);
+
+    const isFrozen = (state.frozenTimer || 0) > 0;
+    const targetSpeed = isFrozen ? 0 : 1;
+
+    const rawWalk = Number.isFinite(state.walkPhase) ? state.walkPhase : 0;
+    const hasWing = Number.isFinite(state.wingPhase);
+    const rawWing = hasWing ? state.wingPhase : safeT * 10.0;
+    const rawRec = clamp01(Number.isFinite(state.recoil) ? state.recoil : 0);
+    const hasMoveBlend = Number.isFinite(state.moveBlend);
+    const rawSquash = clamp01(Number.isFinite(state.spawnSquash) ? state.spawnSquash : 0);
+
+    if (!initialized) {
+      initialized = true;
+      localT = safeT;
+      animSpeed = targetSpeed;
+      smoothWalk = rawWalk;
+      lastRawWalk = rawWalk;
+      smoothWing = rawWing;
+      lastRawWing = rawWing;
+      smoothMove = hasMoveBlend ? clamp01(state.moveBlend) : rawWalk !== 0 ? 0.35 : 0;
+      smoothRec = rawRec;
+      curSquash = rawSquash;
+    } else {
+      // Smooth freeze/thaw rate so units decelerate into ice and thaw without snapping
+      animSpeed += (targetSpeed - animSpeed) * Math.min(1, safeDt * 14);
+      if (animSpeed < 0.002 && isFrozen) animSpeed = 0;
+
+      const effDt = safeDt * animSpeed;
+      localT += effDt;
+
+      // Walk phase tracking (detect pool resets cleanly)
+      const dWalk = rawWalk - lastRawWalk;
+      lastRawWalk = rawWalk;
+      if (Math.abs(dWalk) > 2.5) {
+        smoothWalk = rawWalk;
+      } else {
+        smoothWalk += dWalk * animSpeed;
+      }
+
+      // Smooth movement blend (prefers engine u.moveBlend, falls back to walkPhase delta)
+      const targetMove = hasMoveBlend
+        ? clamp01(state.moveBlend)
+        : Math.abs(dWalk) > 0.0005 && Math.abs(dWalk) < 2.5
+          ? 1
+          : 0;
+      smoothMove += (targetMove - smoothMove) * Math.min(1, safeDt * (targetMove > smoothMove ? 12 : 9) * (0.2 + 0.8 * animSpeed));
+
+      // Wing phase tracking (smoothly pauses when frozen, resumes with zero jump)
+      const dWing = rawWing - lastRawWing;
+      lastRawWing = rawWing;
+      if (hasWing) {
+        if (Math.abs(dWing) > 3.5) {
+          smoothWing = rawWing;
+        } else {
+          smoothWing += dWing * animSpeed;
+        }
+      } else {
+        smoothWing += effDt * 10.0;
+      }
+
+      // Smooth recoil easing (snappy attack onset, silky recovery, paused cleanly when frozen)
+      if (animSpeed > 0.01) {
+        const recRate = rawRec > smoothRec ? 28 : 14;
+        smoothRec += (rawRec - smoothRec) * Math.min(1, effDt * recRate);
+      }
+
+      // Smooth elastic landing squash/stretch
+      const sqRate = rawSquash > curSquash ? 28 : 16;
+      curSquash += (rawSquash - curSquash) * Math.min(1, safeDt * sqRate);
+    }
+
+    // Apply gentle volume-preserving elastic landing bounce on internal scaleRoot
+    if (curSquash > 0.002) {
+      const bounce = -Math.cos((1 - curSquash) * Math.PI * 2.2) * curSquash * 0.2;
+      const sy = 1 + bounce;
+      const sxz = 1 / Math.sqrt(Math.max(0.6, sy));
+      scaleRoot.scale.set(baseScale * sxz, baseScale * sy, baseScale * sxz);
+    } else {
+      scaleRoot.scale.setScalar(baseScale);
+    }
+
+    ctx.dt = safeDt;
+    ctx.effDt = safeDt * animSpeed;
+    ctx.animT = localT;
+    ctx.walkPhase = smoothWalk;
+    ctx.moveBlend = smoothMove;
+    ctx.wingPhase = smoothWing;
+    ctx.recoil = smoothRec;
+    ctx.rawRecoil = rawRec;
+    ctx.frozen = 1 - animSpeed;
+
+    animateFn(state, ctx);
   };
 
   return {
@@ -660,53 +797,78 @@ function buildArchersRig(team) {
   head.rotation.y = 0.18;
   leftArm.rotation.y = 0.16;
 
-  return finalizeRig(root, 1.72, (u, _dt, animT) => {
-    const wp = u.walkPhase || 0;
-    const rec = u.recoil || 0;
-    const stride = Math.sin(wp);
-    const bounce = Math.abs(Math.cos(wp));
+  let curDrawZ = -0.34;
+  let curRightArmY = 0.08;
+  let curRightArmX = 0;
+  let curLeftArmX = 0;
 
-    // Leg stride & bouncy athletic gait
-    leftLeg.rotation.x = stride * 0.65;
-    rightLeg.rotation.x = -stride * 0.65;
-    bodyPivot.position.y = bounce * 0.045;
+  return finalizeRig(
+    root,
+    2.03,
+    (_u, ctx) => {
+      const wp = ctx.walkPhase;
+      const mb = ctx.moveBlend;
+      const animT = ctx.animT;
+      const effDt = ctx.effDt;
+      const rec = ctx.recoil;
+      const stride = Math.sin(wp);
+      const bounce = Math.abs(Math.cos(wp));
 
-    // Cloak flutter & subtle breathing
-    cloakBack.rotation.x = 0.12 + bounce * 0.16 + Math.sin(animT * 3.5) * 0.05;
-    head.rotation.x = Math.sin(animT * 2.2) * 0.03;
+      // Silky leg stride blending cleanly into steady planted ranger stance when aiming
+      leftLeg.rotation.x = stride * 0.62 * mb - 0.08 * (1 - mb);
+      rightLeg.rotation.x = -stride * 0.62 * mb + 0.08 * (1 - mb);
+      bodyPivot.position.y = bounce * 0.045 * mb + Math.sin(animT * 2.2) * 0.012 * (1 - mb);
 
-    // Bowstring draw & arrow release cycle driven by u.recoil (1 -> 0)
-    if (rec > 0.01) {
-      if (rec > 0.68) {
-        // Snap release! String springs forward, arrow launches
-        const snap = (rec - 0.68) / 0.32;
-        updateBowString(-0.14 + Math.sin(snap * Math.PI * 2) * 0.035);
-        nockedArrow.visible = false;
-        rightArm.rotation.y = -0.25 * snap;
-        rightArm.rotation.x = -0.12 * snap;
-        leftArm.rotation.x = -0.18 * snap;
+      // Cloak flutter & gentle idle breathing
+      cloakBack.rotation.x = 0.12 + bounce * 0.16 * mb + Math.sin(animT * 3.5) * (0.035 + 0.035 * mb);
+      head.rotation.x = Math.sin(animT * 2.2) * 0.03;
+
+      // Smooth bowstring draw & arrow release cycle driven by eased recoil
+      let targetDrawZ = -0.34 - Math.sin(animT * 2.4) * 0.015;
+      let targetRightArmY = 0.08;
+      let targetRightArmX = 0;
+      let targetLeftArmX = 0;
+
+      if (rec > 0.015) {
+        if (rec > 0.66) {
+          // Crisp release with soft damped bowstring oscillation
+          const snap = (rec - 0.66) / 0.34;
+          const snapEase = smoothstep01(snap);
+          targetDrawZ = -0.14 + Math.sin(snap * Math.PI * 2.0) * 0.032 * snap;
+          nockedArrow.visible = false;
+          targetRightArmY = -0.24 * snapEase;
+          targetRightArmX = -0.12 * snapEase;
+          targetLeftArmX = -0.16 * snapEase;
+        } else {
+          // Smooth re-nock and taut draw back to cheek
+          const drawT = 1.0 - rec / 0.66;
+          const ease = smoothstep01(drawT);
+          nockedArrow.visible = true;
+          targetDrawZ = -0.15 - ease * 0.2;
+          targetRightArmY = 0.12 * ease;
+          targetRightArmX = -0.05 * ease;
+          targetLeftArmX = -0.04 * (1 - ease);
+        }
       } else {
-        // Smooth re-nock and taut draw back to cheek
-        const drawT = 1.0 - rec / 0.68;
-        const ease = drawT * drawT * (3 - 2 * drawT);
         nockedArrow.visible = true;
-        updateBowString(-0.15 - ease * 0.21);
-        rightArm.rotation.y = 0.12 * ease;
-        rightArm.rotation.x = -0.05 * ease;
-        leftArm.rotation.x = -0.04 * (1 - ease);
       }
-    } else {
-      nockedArrow.visible = true;
-      const idleDraw = -0.34 - Math.sin(animT * 2.4) * 0.015;
-      updateBowString(idleDraw);
-      rightArm.rotation.y = 0.08;
-      rightArm.rotation.x = 0;
-      leftArm.rotation.x = 0;
-    }
 
-    torso.rotation.y = -0.18 + Math.cos(wp) * 0.08;
-    head.rotation.y = 0.18 - Math.cos(wp) * 0.06;
-  });
+      const armBlend = effDt > 0 ? Math.min(1, effDt * 22) : 0;
+      curDrawZ += (targetDrawZ - curDrawZ) * armBlend;
+      curRightArmY += (targetRightArmY - curRightArmY) * armBlend;
+      curRightArmX += (targetRightArmX - curRightArmX) * armBlend;
+      curLeftArmX += (targetLeftArmX - curLeftArmX) * armBlend;
+
+      updateBowString(curDrawZ);
+      rightArm.rotation.y = curRightArmY;
+      rightArm.rotation.x = curRightArmX;
+      leftArm.rotation.x = curLeftArmX;
+
+      torso.rotation.y = -0.18 + Math.cos(wp) * 0.08 * mb;
+      head.rotation.y = 0.18 - Math.cos(wp) * 0.06 * mb;
+    },
+    { baseScale: 1.18 }
+  );
 }
 
 /* --------------------------------------------------------------------------
@@ -848,6 +1010,7 @@ function buildMusketeerRig(team) {
     scarfMat,
     { pos: [0.05, 0.54, -0.13], rot: [0.28, 0, -0.14] }
   );
+  scarfTail.userData.dynamic = true;
 
   // Sculpted Head + Wide-Brimmed Cavalier Hat + Sweeping Plume
   const head = new THREE.Group();
@@ -1074,28 +1237,36 @@ function buildMusketeerRig(team) {
     noShadow: true,
   });
 
-  return finalizeRig(root, 2.22, (u, _dt, animT) => {
-    const wp = u.walkPhase || 0;
-    const rec = u.recoil || 0;
-    const stride = Math.sin(wp);
-    const bounce = Math.abs(Math.cos(wp));
+  return finalizeRig(
+    root,
+    2.53,
+    (_u, ctx) => {
+      const wp = ctx.walkPhase;
+      const mb = ctx.moveBlend;
+      const animT = ctx.animT;
+      const rec = ctx.recoil;
+      const stride = Math.sin(wp);
+      const bounce = Math.abs(Math.cos(wp));
 
-    leftLeg.rotation.x = stride * 0.58;
-    rightLeg.rotation.x = -stride * 0.58;
-    bodyPivot.position.y = bounce * 0.042;
+      // Smooth transition between brisk march and steady braced shooting stance
+      leftLeg.rotation.x = stride * 0.56 * mb - 0.06 * (1 - mb);
+      rightLeg.rotation.x = -stride * 0.56 * mb + 0.08 * (1 - mb);
+      bodyPivot.position.y = bounce * 0.042 * mb + Math.sin(animT * 2.0) * 0.01 * (1 - mb);
 
-    // Punchy sharpshooter recoil kickback & muzzle flip
-    const kick = rec * rec;
-    musket.position.z = 0.12 - kick * 0.24;
-    aimRig.rotation.x = -kick * 0.38;
-    torso.rotation.x = -kick * 0.14;
-    torso.rotation.y = Math.cos(wp) * 0.07;
+      // Punchy sharpshooter recoil kickback & muzzle flip with silky recovery
+      const kick = smoothstep01(rec) * rec;
+      musket.position.z = 0.12 - kick * 0.24;
+      aimRig.rotation.x = -kick * 0.36 + Math.sin(animT * 2.0) * 0.015 * (1 - mb);
+      torso.rotation.x = -kick * 0.14 + 0.04 * mb;
+      torso.rotation.y = Math.cos(wp) * 0.07 * mb;
 
-    // Feather plume & scarf lively physics
-    plumeGroup.rotation.x = -kick * 0.32 + Math.sin(animT * 3.8) * 0.06 + bounce * 0.08;
-    scarfTail.rotation.x = 0.28 + bounce * 0.18 + Math.sin(animT * 4.2) * 0.07;
-    head.rotation.x = -kick * 0.1 + Math.sin(animT * 2.0) * 0.025;
-  });
+      // Feather plume & scarf lively physics
+      plumeGroup.rotation.x = -kick * 0.32 + Math.sin(animT * 3.8) * 0.055 + bounce * 0.08 * mb;
+      scarfTail.rotation.x = 0.24 + bounce * 0.18 * mb + Math.sin(animT * 4.2) * (0.04 + 0.04 * mb);
+      head.rotation.x = -kick * 0.1 + Math.sin(animT * 2.0) * 0.025;
+    },
+    { baseScale: 1.14 }
+  );
 }
 
 /* --------------------------------------------------------------------------
@@ -1433,40 +1604,48 @@ function buildDrakeRig(team) {
   const leftWing = makeDrakeWing(1);
   const rightWing = makeDrakeWing(-1);
 
-  return finalizeRig(root, 1.78, (u, _dt, animT) => {
-    const wp = u.wingPhase !== undefined ? u.wingPhase : animT * 10.0;
-    const rec = u.recoil || 0;
-    const flap = Math.sin(wp);
-    const flapLag = Math.sin(wp - 0.65);
+  return finalizeRig(
+    root,
+    1.87,
+    (_u, ctx) => {
+      const wp = ctx.wingPhase;
+      const mb = ctx.moveBlend;
+      const animT = ctx.animT;
+      const rec = smoothstep01(ctx.recoil);
+      const flapAmp = 0.9 + 0.14 * mb;
+      const flap = Math.sin(wp) * flapAmp;
+      const flapLag = Math.sin(wp - 0.65) * flapAmp;
 
-    // Powerful 3D wingbeat with outer-wing aerodynamic lag
-    leftWing.inner.rotation.z = 0.18 + flap * 0.68;
-    leftWing.inner.rotation.y = -0.12 + Math.cos(wp) * 0.2;
-    leftWing.outer.rotation.z = -0.18 + flapLag * 0.46;
+      // Powerful 3D wingbeat with outer-wing aerodynamic lag
+      leftWing.inner.rotation.z = 0.18 + flap * 0.66;
+      leftWing.inner.rotation.y = -0.12 + Math.cos(wp) * 0.19 * flapAmp;
+      leftWing.outer.rotation.z = -0.18 + flapLag * 0.44;
 
-    rightWing.inner.rotation.z = -0.18 - flap * 0.68;
-    rightWing.inner.rotation.y = 0.12 - Math.cos(wp) * 0.2;
-    rightWing.outer.rotation.z = 0.18 - flapLag * 0.46;
+      rightWing.inner.rotation.z = -0.18 - flap * 0.66;
+      rightWing.inner.rotation.y = 0.12 - Math.cos(wp) * 0.19 * flapAmp;
+      rightWing.outer.rotation.z = 0.18 - flapLag * 0.44;
 
-    // Body bobs up on downstroke
-    bodyGroup.position.y = 0.82 - flap * 0.11;
-    bodyGroup.rotation.x = 0.08 + Math.cos(wp) * 0.08 - rec * 0.22;
+      // Body bobs smoothly on downstroke & pitches forward cleanly while flying
+      bodyGroup.position.y = 0.82 - flap * 0.105;
+      bodyGroup.rotation.x = 0.04 + 0.11 * mb + Math.cos(wp) * 0.075 - rec * 0.22;
 
-    // Multi-segment undulating tail wave
-    tail1.rotation.y = Math.sin(wp * 0.55) * 0.22;
-    tail1.rotation.x = -0.06 + flap * 0.1;
-    tail2.rotation.y = Math.sin(wp * 0.55 - 0.8) * 0.28;
-    tail3.rotation.y = Math.sin(wp * 0.55 - 1.6) * 0.34;
+      // Multi-segment undulating tail wave
+      tail1.rotation.y = Math.sin(wp * 0.55) * 0.22;
+      tail1.rotation.x = -0.06 + flap * 0.1;
+      tail2.rotation.y = Math.sin(wp * 0.55 - 0.8) * 0.28;
+      tail3.rotation.y = Math.sin(wp * 0.55 - 1.6) * 0.34;
 
-    // Tucked claws sway
-    feet[0].rotation.x = 0.12 + flap * 0.12;
-    feet[1].rotation.x = 0.12 + flap * 0.12;
+      // Tucked claws sway
+      feet[0].rotation.x = 0.12 + flap * 0.12;
+      feet[1].rotation.x = 0.12 + flap * 0.12;
 
-    // Fire-breath jaw snap & neck lunge on u.recoil
-    neckGroup.rotation.x = -rec * 0.25;
-    headGroup.rotation.x = -rec * 0.18;
-    lowerJaw.rotation.x = 0.18 + rec * 0.72 + Math.max(0, Math.sin(animT * 3.0)) * 0.08;
-  });
+      // Fire-breath jaw snap & neck lunge on eased recoil
+      neckGroup.rotation.x = -rec * 0.25;
+      headGroup.rotation.x = -rec * 0.18;
+      lowerJaw.rotation.x = 0.18 + rec * 0.72 + Math.max(0, Math.sin(animT * 3.0)) * 0.08;
+    },
+    { baseScale: 1.05 }
+  );
 }
 
 /* --------------------------------------------------------------------------
@@ -1671,24 +1850,30 @@ function buildMinionsRig(team) {
   const leftWing = makeBatWing(1);
   const rightWing = makeBatWing(-1);
 
-  return finalizeRig(root, 1.32, (u, _dt, animT) => {
-    const wp = (u.wingPhase !== undefined ? u.wingPhase : animT * 10.5) * 1.45;
-    const rec = u.recoil || 0;
-    const flap = Math.sin(wp);
+  return finalizeRig(
+    root,
+    1.58,
+    (_u, ctx) => {
+      const wp = ctx.wingPhase * 1.45;
+      const mb = ctx.moveBlend;
+      const rec = smoothstep01(ctx.recoil);
+      const flap = Math.sin(wp);
 
-    leftWing.rotation.z = 0.12 + flap * 0.78;
-    leftWing.rotation.y = -0.22 + Math.cos(wp) * 0.22;
-    rightWing.rotation.z = -0.12 - flap * 0.78;
-    rightWing.rotation.y = 0.22 - Math.cos(wp) * 0.22;
+      leftWing.rotation.z = 0.12 + flap * 0.76;
+      leftWing.rotation.y = -0.22 + Math.cos(wp) * 0.22;
+      rightWing.rotation.z = -0.12 - flap * 0.76;
+      rightWing.rotation.y = 0.22 - Math.cos(wp) * 0.22;
 
-    bodyGroup.position.y = 0.64 - flap * 0.085;
-    bodyGroup.rotation.x = 0.18 - rec * 0.32;
+      bodyGroup.position.y = 0.64 - flap * 0.082;
+      bodyGroup.rotation.x = 0.1 + 0.14 * mb - rec * 0.32;
 
-    // Aggressive forward claw dart-hurl on recoil
-    leftArm.rotation.x = -0.15 - rec * 0.65 + flap * 0.1;
-    rightArm.rotation.x = -0.15 - rec * 0.65 - flap * 0.1;
-    tailGroup.rotation.x = flap * 0.25;
-  });
+      // Aggressive forward claw dart-hurl on eased recoil
+      leftArm.rotation.x = -0.15 - rec * 0.65 + flap * 0.1;
+      rightArm.rotation.x = -0.15 - rec * 0.65 - flap * 0.1;
+      tailGroup.rotation.x = flap * 0.25;
+    },
+    { baseScale: 1.2 }
+  );
 }
 
 /* --------------------------------------------------------------------------
@@ -1968,11 +2153,13 @@ function buildWizardRig(team) {
       rot: [0.9, side * 0.5, 0],
       noShadow: true,
     });
+    ring.userData.dynamic = true;
     // Orbiting spark ember
     const spark = addMesh(orbGroup, new THREE.OctahedronGeometry(0.036, 0), orbCoreMat, {
       pos: [0.21, 0.04, 0],
       noShadow: true,
     });
+    spark.userData.dynamic = true;
 
     return { arm, orbGroup, ring, spark };
   }
@@ -1980,52 +2167,67 @@ function buildWizardRig(team) {
   const leftMage = makeMageArm(1);
   const rightMage = makeMageArm(-1);
 
-  return finalizeRig(root, 2.46, (u, _dt, animT, setDynEmissive) => {
-    const wp = u.walkPhase || 0;
-    const rec = u.recoil || 0;
-    const stride = Math.sin(wp);
-    const bounce = Math.abs(Math.cos(wp));
+  return finalizeRig(
+    root,
+    2.56,
+    (_u, ctx) => {
+      const wp = ctx.walkPhase;
+      const mb = ctx.moveBlend;
+      const animT = ctx.animT;
+      const rec = ctx.recoil;
+      const stride = Math.sin(wp);
+      const bounce = Math.abs(Math.cos(wp));
 
-    leftFoot.position.z = stride * 0.14;
-    rightFoot.position.z = -stride * 0.14;
-    bodyPivot.position.y = bounce * 0.038;
-    torso.rotation.z = Math.sin(wp) * 0.045;
+      leftFoot.position.z = stride * 0.14 * mb;
+      rightFoot.position.z = -stride * 0.14 * mb;
+      bodyPivot.position.y = bounce * 0.038 * mb + Math.sin(animT * 2.1) * 0.01 * (1 - mb);
+      torso.rotation.z = Math.sin(wp) * 0.045 * mb;
 
-    // Dramatic double-handed fire-orb casting thrust on u.recoil
-    const flare = rec * rec;
-    leftMage.arm.rotation.x = -0.1 - flare * 0.42 + Math.sin(animT * 3.0) * 0.05;
-    rightMage.arm.rotation.x = -0.1 - flare * 0.42 + Math.cos(animT * 3.0) * 0.05;
-    leftMage.arm.rotation.y = -flare * 0.28;
-    rightMage.arm.rotation.y = flare * 0.28;
+      // Dramatic double-handed fire-orb casting thrust on eased recoil
+      const flare = smoothstep01(rec) * rec;
+      leftMage.arm.rotation.x = -0.1 - flare * 0.42 + Math.sin(animT * 3.0) * 0.05;
+      rightMage.arm.rotation.x = -0.1 - flare * 0.42 + Math.cos(animT * 3.0) * 0.05;
+      leftMage.arm.rotation.y = -flare * 0.28;
+      rightMage.arm.rotation.y = flare * 0.28;
 
-    // Orbiting, pulsing blazing energy fire-orbs
-    const pulse = 1.0 + Math.sin(animT * 7.5) * 0.1 + flare * 0.55;
-    leftMage.orbGroup.scale.setScalar(pulse);
-    rightMage.orbGroup.scale.setScalar(pulse);
-    leftMage.orbGroup.position.set(
-      0.13 - flare * 0.06,
-      0.08 + Math.sin(animT * 4.5) * 0.04,
-      0.56 + flare * 0.26
-    );
-    rightMage.orbGroup.position.set(
-      -0.13 + flare * 0.06,
-      0.08 + Math.cos(animT * 4.5) * 0.04,
-      0.56 + flare * 0.26
-    );
-    leftMage.ring.rotation.x = animT * 3.2;
-    leftMage.ring.rotation.y = animT * 2.1;
-    rightMage.ring.rotation.x = -animT * 3.2;
-    rightMage.ring.rotation.y = -animT * 2.1;
+      // Orbiting, pulsing blazing energy fire-orbs
+      const pulse = 1.0 + Math.sin(animT * 7.5) * 0.1 + flare * 0.55;
+      leftMage.orbGroup.scale.setScalar(pulse);
+      rightMage.orbGroup.scale.setScalar(pulse);
+      leftMage.orbGroup.position.set(
+        0.13 - flare * 0.06,
+        0.08 + Math.sin(animT * 4.5) * 0.04,
+        0.56 + flare * 0.26
+      );
+      rightMage.orbGroup.position.set(
+        -0.13 + flare * 0.06,
+        0.08 + Math.cos(animT * 4.5) * 0.04,
+        0.56 + flare * 0.26
+      );
+      leftMage.ring.rotation.x = animT * 3.2;
+      leftMage.ring.rotation.y = animT * 2.1;
+      rightMage.ring.rotation.x = -animT * 3.2;
+      rightMage.ring.rotation.y = -animT * 2.1;
 
-    leftMage.spark.position.set(Math.cos(animT * 5.2) * 0.21, Math.sin(animT * 5.2) * 0.12, Math.sin(animT * 5.2) * 0.18);
-    rightMage.spark.position.set(-Math.cos(animT * 5.2) * 0.21, Math.sin(animT * 5.2) * 0.12, Math.sin(animT * 5.2) * 0.18);
+      leftMage.spark.position.set(
+        Math.cos(animT * 5.2) * 0.21,
+        Math.sin(animT * 5.2) * 0.12,
+        Math.sin(animT * 5.2) * 0.18
+      );
+      rightMage.spark.position.set(
+        -Math.cos(animT * 5.2) * 0.21,
+        Math.sin(animT * 5.2) * 0.12,
+        Math.sin(animT * 5.2) * 0.18
+      );
 
-    // Shift orb glow brighter on cast
-    TEMP_COLOR.lerpColors(COLOR_FIRE_IDLE, COLOR_FIRE_FLARE, flare);
-    setDynEmissive(orbCoreMat, TEMP_COLOR, 2.1 + flare * 1.9);
+      // Shift orb glow brighter on cast
+      TEMP_COLOR.lerpColors(COLOR_FIRE_IDLE, COLOR_FIRE_FLARE, flare);
+      ctx.setDynEmissive(orbCoreMat, TEMP_COLOR, 2.1 + flare * 1.9);
 
-    head.rotation.x = -flare * 0.1 + Math.sin(animT * 2.1) * 0.03;
-  });
+      head.rotation.x = -flare * 0.1 + Math.sin(animT * 2.1) * 0.03;
+    },
+    { baseScale: 1.04 }
+  );
 }
 
 /* --------------------------------------------------------------------------
@@ -2221,17 +2423,23 @@ function buildCannonRig(team) {
   // Slight heroic upward artillery angle
   barrelPivot.rotation.x = -0.1;
 
-  return finalizeRig(root, 1.75, (u, _dt, animT) => {
-    const rec = u.recoil || 0;
-    const kick = rec * rec;
+  return finalizeRig(
+    root,
+    1.82,
+    (_u, ctx) => {
+      const rec = ctx.recoil;
+      const animT = ctx.animT;
+      const kick = smoothstep01(rec) * rec;
 
-    // Realistic heavy cannon recoil slide-back + muzzle pitch-up + carriage rock!
-    barrelPivot.position.z = 0.06 - kick * 0.34;
-    barrelPivot.rotation.x = -0.1 - kick * 0.28 + Math.sin(animT * 1.8) * 0.015;
-    carriageGroup.position.z = -kick * 0.1;
-    leftWheel.rotation.x = -kick * 0.35;
-    rightWheel.rotation.x = -kick * 0.35;
-  });
+      // Realistic heavy cannon recoil slide-back + muzzle pitch-up + carriage rock!
+      barrelPivot.position.z = 0.06 - kick * 0.34;
+      barrelPivot.rotation.x = -0.1 - kick * 0.28 + Math.sin(animT * 1.8) * 0.015;
+      carriageGroup.position.z = -kick * 0.1;
+      leftWheel.rotation.x = -kick * 0.35;
+      rightWheel.rotation.x = -kick * 0.35;
+    },
+    { baseScale: 1.04 }
+  );
 }
 
 /* --------------------------------------------------------------------------
@@ -2421,6 +2629,7 @@ function buildInfernoRig(team) {
   const haloMesh = addMesh(crystalGroup, new THREE.SphereGeometry(0.32, 12, 10), crystalHaloMat, {
     noShadow: true,
   });
+  haloMesh.userData.dynamic = true;
 
   // Outer Gyroscopic Brass Ring
   const gyroOuter = new THREE.Group();
@@ -2450,41 +2659,48 @@ function buildInfernoRig(team) {
   let smoothHeat = 0;
   let spinAccum = 0;
 
-  return finalizeRig(root, 2.85, (u, dt, animT, setDynEmissive) => {
-    const tier = u.beamTier === 2 ? 2 : u.beamTier === 1 ? 1 : 0;
-    const targetHeat = tier * 0.5; // 0.0 -> 0.5 -> 1.0
-    smoothHeat += (targetHeat - smoothHeat) * Math.min(1, dt * 6.5);
+  return finalizeRig(
+    root,
+    2.85,
+    (u, ctx) => {
+      const effDt = ctx.effDt;
+      const animT = ctx.animT;
+      const tier = u.beamTier === 2 ? 2 : u.beamTier === 1 ? 1 : 0;
+      const targetHeat = tier * 0.5; // 0.0 -> 0.5 -> 1.0
+      smoothHeat += (targetHeat - smoothHeat) * Math.min(1, effDt * 6.5);
 
-    // Spin speed accelerates dramatically across beamTier 0 -> 1 -> 2
-    const spinRate = 1.4 + smoothHeat * 6.8;
-    spinAccum += dt * spinRate;
+      // Spin speed accelerates dramatically across beamTier 0 -> 1 -> 2, pauses cleanly when frozen
+      const spinRate = 1.4 + smoothHeat * 6.8;
+      spinAccum += effDt * spinRate;
 
-    gyroOuter.rotation.x = 0.55 + spinAccum * 0.9;
-    gyroOuter.rotation.y = 0.3 + spinAccum * 1.15;
-    gyroInner.rotation.x = -0.6 - spinAccum * 1.35;
-    gyroInner.rotation.z = 0.4 + spinAccum * 1.05;
+      gyroOuter.rotation.x = 0.55 + spinAccum * 0.9;
+      gyroOuter.rotation.y = 0.3 + spinAccum * 1.15;
+      gyroInner.rotation.x = -0.6 - spinAccum * 1.35;
+      gyroInner.rotation.z = 0.4 + spinAccum * 1.05;
 
-    // Crystal levitation, scale ramp & high-tier thermal tremor
-    const tremor = smoothHeat > 0.6 ? Math.sin(animT * 42) * 0.02 * smoothHeat : 0;
-    corePivot.position.y = 2.4 + Math.sin(animT * 3.2) * 0.055 + tremor;
-    const cScale = 1.0 + smoothHeat * 0.36 + Math.sin(animT * (5 + smoothHeat * 12)) * 0.04;
-    crystalGroup.scale.setScalar(cScale);
-    crystalGroup.rotation.y = spinAccum * 0.85;
-    haloMesh.scale.setScalar(1.0 + smoothHeat * 0.35);
+      // Crystal levitation, scale ramp & high-tier thermal tremor
+      const tremor = smoothHeat > 0.6 ? Math.sin(animT * 42) * 0.02 * smoothHeat : 0;
+      corePivot.position.y = 2.4 + Math.sin(animT * 3.2) * 0.055 + tremor;
+      const cScale = 1.0 + smoothHeat * 0.36 + Math.sin(animT * (5 + smoothHeat * 12)) * 0.04;
+      crystalGroup.scale.setScalar(cScale);
+      crystalGroup.rotation.y = spinAccum * 0.85;
+      haloMesh.scale.setScalar(1.0 + smoothHeat * 0.35);
 
-    // Shift crystal color: molten orange (0) -> blazing gold (1) -> white-gold (2)
-    if (smoothHeat <= 0.5) {
-      TEMP_COLOR.lerpColors(COLOR_INFERNO_0, COLOR_INFERNO_1, smoothHeat * 2.0);
-    } else {
-      TEMP_COLOR.lerpColors(COLOR_INFERNO_1, COLOR_INFERNO_2, (smoothHeat - 0.5) * 2.0);
-    }
-    setDynEmissive(crystalMat, TEMP_COLOR, 1.55 + smoothHeat * 2.45);
-    setDynEmissive(crystalHaloMat, TEMP_COLOR, 1.1 + smoothHeat * 1.8);
+      // Shift crystal color: molten orange (0) -> blazing gold (1) -> white-gold (2)
+      if (smoothHeat <= 0.5) {
+        TEMP_COLOR.lerpColors(COLOR_INFERNO_0, COLOR_INFERNO_1, smoothHeat * 2.0);
+      } else {
+        TEMP_COLOR.lerpColors(COLOR_INFERNO_1, COLOR_INFERNO_2, (smoothHeat - 0.5) * 2.0);
+      }
+      ctx.setDynEmissive(crystalMat, TEMP_COLOR, 1.55 + smoothHeat * 2.45);
+      ctx.setDynEmissive(crystalHaloMat, TEMP_COLOR, 1.1 + smoothHeat * 1.8);
 
-    // Lava veins pulse brighter with heat
-    TEMP_COLOR.lerpColors(COLOR_LAVA_0, COLOR_LAVA_2, smoothHeat);
-    setDynEmissive(lavaMat, TEMP_COLOR, 1.2 + smoothHeat * 1.6 + Math.sin(animT * 4.5) * 0.2);
-  });
+      // Lava veins pulse brighter with heat
+      TEMP_COLOR.lerpColors(COLOR_LAVA_0, COLOR_LAVA_2, smoothHeat);
+      ctx.setDynEmissive(lavaMat, TEMP_COLOR, 1.2 + smoothHeat * 1.6 + Math.sin(animT * 4.5) * 0.2);
+    },
+    { baseScale: 1.0 }
+  );
 }
 
 /* --------------------------------------------------------------------------

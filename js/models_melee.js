@@ -391,40 +391,92 @@ function addEyePair(parent, pal, y, z, sep, r = 0.032, browMat = null, browTilt 
   }
 }
 
-// Smooth melee attack phase helper from engine's swingAnim (1 -> 0)
-// Returns { p, wind, strike } all smoothly 0 at s=0 and s=1
+// Cubic easing helpers for silky, non-janky animations
+function smoothCubic(t) {
+  const c = t <= 0 ? 0 : t >= 1 ? 1 : t;
+  return c * c * (3 - 2 * c);
+}
+
+function easeInOutCubic(t) {
+  const c = t <= 0 ? 0 : t >= 1 ? 1 : t;
+  return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) * 0.5;
+}
+
+// Smooth cubic melee attack curve on engine's swingAnim (1 -> 0):
+//   1.00 -> 0.72: crisp wind-up anticipation
+//   0.72 -> 0.42: explosive snapped strike
+//   0.42 -> 0.00: smooth follow-through recovery
 function swingPhases(swingAnim) {
   const s = swingAnim > 0 ? Math.min(1, swingAnim) : 0;
   if (s <= 0.0001) return { p: 0, wind: 0, strike: 0 };
-  const p = 1 - s; // 0 -> 1 over the attack duration
-  // Quick explosive wind-up [0 .. 0.28], violent forward strike [0.16 .. 1.0]
-  const wind = p < 0.28 ? Math.sin((p / 0.28) * Math.PI) : 0;
+  const p = 1 - s;
+  let wind = 0;
   let strike = 0;
-  if (p > 0.14) {
-    const sp = (p - 0.14) / 0.86;
-    // Fast ramp up to peak at sp=0.25, then smooth recovery
-    strike = sp < 0.25
-      ? Math.sin((sp / 0.25) * Math.PI * 0.5)
-      : Math.cos(((sp - 0.25) / 0.75) * Math.PI * 0.5);
+  if (s >= 0.72) {
+    // Wind-up anticipation [1.0 -> 0.72]
+    const t = (1.0 - s) / 0.28;
+    wind = smoothCubic(t);
+    strike = 0;
+  } else if (s >= 0.42) {
+    // Explosive snapped strike [0.72 -> 0.42]
+    const t = (0.72 - s) / 0.30;
+    const e = easeInOutCubic(t);
+    wind = 1 - e;
+    strike = e;
+  } else {
+    // Smooth follow-through recovery [0.42 -> 0.0]
+    const t = (0.42 - s) / 0.42;
+    wind = 0;
+    strike = 1 - smoothCubic(t);
   }
   return { p, wind, strike };
 }
 
-// Tracks whether a unit is actively moving so legs smoothly settle into combat stance when stopped
+// Smoothly ramps stride/bob/arm swing from idle (0) to full stride (1) using u.moveBlend
+// (falls back cleanly when u.moveBlend is omitted, with zero abrupt snapping on stop!)
 function makeMotionTracker() {
   let lastWalk = null;
   let moveBlend = 0;
+  let initialized = false;
   return {
-    update(walkPhase, dt) {
-      const wp = walkPhase || 0;
+    update(u, walkPhase, dt) {
       const safeDt = Math.min(0.1, Math.max(0.001, dt || 0.016));
-      const delta = lastWalk === null ? 0 : Math.abs(wp - lastWalk);
-      lastWalk = wp;
-      const target = delta > 0.0005 ? 1 : 0;
-      moveBlend += (target - moveBlend) * Math.min(1, safeDt * 12);
+      let target;
+      if (u && u.moveBlend !== undefined) {
+        target = Math.max(0, Math.min(1, u.moveBlend));
+      } else {
+        const wp = walkPhase || 0;
+        const isFirst = lastWalk === null;
+        const delta = isFirst ? 0 : Math.abs(wp - lastWalk);
+        lastWalk = wp;
+        target = isFirst ? 0.8 : delta > 0.0005 ? 0.8 : 0;
+      }
+      if (!initialized) {
+        moveBlend = target;
+        initialized = true;
+      } else {
+        const rate = u && u.moveBlend !== undefined ? 18 : 12;
+        moveBlend += (target - moveBlend) * Math.min(1, safeDt * rate);
+      }
       return moveBlend;
     },
   };
+}
+
+// Elastic volume-preserving landing squash-and-stretch spring applied to inner body group
+// (preserves rig.root.scale owned by renderer3d.js!)
+function applySpawnSquash(target, u, baseScale = 1) {
+  const sq = u && u.spawnSquash > 0.0001 ? Math.min(1, u.spawnSquash) : 0;
+  if (sq <= 0.0001) {
+    target.scale.set(baseScale, baseScale, baseScale);
+    return;
+  }
+  const p = 1 - sq;
+  const env = smoothCubic(sq);
+  const spring = -Math.cos(p * Math.PI * 2.4) * 0.28 * env;
+  const sy = Math.max(0.68, Math.min(1.22, 1 + spring));
+  const sxz = 1 / Math.sqrt(sy);
+  target.scale.set(baseScale * sxz, baseScale * sy, baseScale * sxz);
 }
 
 // Reusable sculpted geometries
@@ -717,6 +769,8 @@ function buildKnight(team) {
   addMesh(sword, cyl, pal.darkSteel, 0, 0.42, 0, 0, 0, 0, 0.015, 0.54, 0.022);
 
   // Heroic default rest pose (great for portraits too)
+  const BASE_SCALE = 1.15;
+  body.scale.setScalar(BASE_SCALE);
   armL.rotation.set(-0.36, 0.25, 0.14);
   elbowL.rotation.set(-0.55, 0, 0);
   armR.rotation.set(-0.42, -0.10, -0.16);
@@ -726,41 +780,45 @@ function buildKnight(team) {
 
   return {
     root,
-    headHeight: 2.08,
+    headHeight: 2.38,
     setHitFlash: pal.setHitFlash,
     animate(u, dt, animT) {
+      applySpawnSquash(body, u, BASE_SCALE);
+      if (u && u.frozenTimer > 0) return;
+
       const t = animT || 0;
       const wp = u.walkPhase || 0;
-      const move = motion.update(wp, dt);
+      const move = motion.update(u, wp, dt);
       const stride = Math.sin(wp) * move;
       const strideCos = Math.cos(wp) * move;
-      const breath = Math.sin(t * 2.8 + (u.id || 0)) * 0.018;
+      const idle = 1 - move;
+      const breath = Math.sin(t * 2.8 + (u.id || 0)) * (0.016 + 0.012 * idle);
       const { wind, strike } = swingPhases(u.swingAnim);
 
-      // Legs march
+      // Legs march smoothly from idle stance into full stride
       legL.hip.rotation.x = -stride * 0.58;
       legR.hip.rotation.x = stride * 0.58;
-      legL.knee.rotation.x = Math.max(0, strideCos * 0.55) + 0.08 * (1 - move);
-      legR.knee.rotation.x = Math.max(0, -strideCos * 0.55) + 0.08 * (1 - move);
+      legL.knee.rotation.x = Math.max(0, strideCos * 0.55) + 0.08 * idle;
+      legR.knee.rotation.x = Math.max(0, -strideCos * 0.55) + 0.08 * idle;
 
-      // Torso bob, athletic lean & attack twist
-      body.position.y = Math.abs(Math.sin(wp)) * 0.065 * move + breath;
-      torso.rotation.x = 0.08 * move - wind * 0.22 + strike * 0.28;
-      torso.rotation.y = stride * 0.14 * move - wind * 0.42 + strike * 0.52;
+      // Torso bob, athletic lean & cubic attack twist
+      body.position.y = Math.abs(Math.sin(wp)) * 0.068 * move + breath;
+      torso.rotation.x = 0.08 * move - wind * 0.24 + strike * 0.30;
+      torso.rotation.y = stride * 0.14 - wind * 0.44 + strike * 0.54;
       head.rotation.y = -torso.rotation.y * 0.55;
-      head.rotation.x = -torso.rotation.x * 0.4 + Math.sin(t * 2.0) * 0.03;
+      head.rotation.x = -torso.rotation.x * 0.4 + Math.sin(t * 2.1 + (u.id || 0)) * 0.035;
 
-      // Left shield arm braces out during swing
-      armL.rotation.x = -0.36 + stride * 0.22 - wind * 0.15 + strike * 0.20;
+      // Left shield arm braces out during swing & breathes gently when idle
+      armL.rotation.x = -0.36 + stride * 0.24 + breath * 1.4 - wind * 0.18 + strike * 0.22;
       armL.rotation.y = 0.25 + strike * 0.35;
       armL.rotation.z = 0.14 + strike * 0.22;
       elbowL.rotation.x = -0.55 - strike * 0.20;
 
-      // Right sword arm: winds high overhead then slashes diagonally down!
-      armR.rotation.x = -0.42 - stride * 0.32 - wind * 2.05 + strike * 1.15;
-      armR.rotation.y = -0.10 - wind * 0.25 + strike * 0.45;
-      armR.rotation.z = -0.16 - wind * 0.35 + strike * 0.25;
-      elbowR.rotation.x = -0.48 - wind * 0.35 + strike * 0.38;
+      // Right sword arm: crisp cubic anticipation overhead then explosive diagonal slash!
+      armR.rotation.x = -0.42 - stride * 0.32 - breath * 1.2 - wind * 2.10 + strike * 1.22;
+      armR.rotation.y = -0.10 - wind * 0.26 + strike * 0.48;
+      armR.rotation.z = -0.16 - wind * 0.36 + strike * 0.26;
+      elbowR.rotation.x = -0.48 - wind * 0.36 + strike * 0.40;
     },
   };
 }
@@ -940,6 +998,8 @@ function buildColossus(team) {
   const armR = makeArm(-1);
 
   // Heroic default stance
+  const BASE_SCALE = 1.06;
+  body.scale.setScalar(BASE_SCALE);
   armL.sh.rotation.set(-0.22, 0, 0.14);
   armL.el.rotation.set(-0.42, 0, 0);
   armR.sh.rotation.set(-0.22, 0, -0.14);
@@ -949,38 +1009,42 @@ function buildColossus(team) {
 
   return {
     root,
-    headHeight: 2.86,
+    headHeight: 3.04,
     setHitFlash: pal.setHitFlash,
     animate(u, dt, animT) {
+      applySpawnSquash(body, u, BASE_SCALE);
+      if (u && u.frozenTimer > 0) return;
+
       const t = animT || 0;
       const wp = u.walkPhase || 0;
-      const move = motion.update(wp, dt);
+      const move = motion.update(u, wp, dt);
       const stride = Math.sin(wp) * move;
       const strideCos = Math.cos(wp) * move;
-      const breath = Math.sin(t * 2.0 + (u.id || 0)) * 0.025;
+      const idle = 1 - move;
+      const breath = Math.sin(t * 2.0 + (u.id || 0)) * (0.022 + 0.016 * idle);
       const { wind, strike } = swingPhases(u.swingAnim);
 
-      // Heavy earth-shaking stomp
+      // Heavy earth-shaking stomp smoothly easing into idle breathing
       legL.hip.rotation.x = -stride * 0.48;
       legR.hip.rotation.x = stride * 0.48;
       legL.knee.rotation.x = Math.max(0, strideCos * 0.48) + 0.06;
       legR.knee.rotation.x = Math.max(0, -strideCos * 0.48) + 0.06;
 
-      body.position.y = Math.abs(Math.sin(wp)) * 0.085 * move + breath;
-      // Heavy lumbering shoulder sway + violent two-fist slam torso crunch
-      torso.rotation.z = stride * 0.085 * move;
-      torso.rotation.y = stride * 0.16 * move;
-      torso.rotation.x = 0.07 * move - wind * 0.34 + strike * 0.48;
-      head.rotation.x = -torso.rotation.x * 0.45 + Math.sin(t * 1.8) * 0.03;
+      body.position.y = Math.abs(Math.sin(wp)) * 0.088 * move + breath;
+      // Heavy lumbering shoulder sway + violent two-fist cubic slam torso crunch
+      torso.rotation.z = stride * 0.085;
+      torso.rotation.y = stride * 0.16;
+      torso.rotation.x = 0.07 * move - wind * 0.36 + strike * 0.50;
+      head.rotation.x = -torso.rotation.x * 0.45 + Math.sin(t * 1.8 + (u.id || 0)) * 0.032;
 
       // Both colossal fists raise high overhead on windup and slam down together violently!
-      const slamX = -wind * 2.35 + strike * 1.25;
-      armL.sh.rotation.x = -0.22 + stride * 0.48 + slamX;
-      armR.sh.rotation.x = -0.22 - stride * 0.48 + slamX;
+      const slamX = -wind * 2.38 + strike * 1.28;
+      armL.sh.rotation.x = -0.22 + stride * 0.48 + breath * 1.2 + slamX;
+      armR.sh.rotation.x = -0.22 - stride * 0.48 + breath * 1.2 + slamX;
       armL.sh.rotation.z = 0.14 + wind * 0.28 - strike * 0.26;
       armR.sh.rotation.z = -0.14 - wind * 0.28 + strike * 0.26;
-      armL.el.rotation.x = -0.42 - wind * 0.35 + strike * 0.25;
-      armR.el.rotation.x = -0.42 - wind * 0.35 + strike * 0.25;
+      armL.el.rotation.x = -0.42 - wind * 0.35 + strike * 0.28;
+      armR.el.rotation.x = -0.42 - wind * 0.35 + strike * 0.28;
     },
   };
 }
@@ -1129,6 +1193,8 @@ function buildSkeleton(team) {
   addMesh(scim, scimBladeGeo, pal.brightSteel, 0, 0.05, 0, 0, Math.PI * 0.5, 0);
 
   // Rest pose
+  const BASE_SCALE = 1.18;
+  body.scale.setScalar(BASE_SCALE);
   armL.sh.rotation.set(-0.35, 0, 0.22);
   armL.el.rotation.set(-0.55, 0, 0);
   armR.sh.rotation.set(-0.45, 0, -0.20);
@@ -1138,38 +1204,43 @@ function buildSkeleton(team) {
 
   return {
     root,
-    headHeight: 1.46,
+    headHeight: 1.72,
     setHitFlash: pal.setHitFlash,
     animate(u, dt, animT) {
+      applySpawnSquash(body, u, BASE_SCALE);
+      if (u && u.frozenTimer > 0) return;
+
       const t = animT || 0;
       const wp = u.walkPhase || 0;
-      const move = motion.update(wp, dt);
+      const move = motion.update(u, wp, dt);
       const stride = Math.sin(wp) * move;
       const strideCos = Math.cos(wp) * move;
+      const idle = 1 - move;
       const phaseOffset = (u.id || 0) * 1.37;
+      const breath = Math.sin(t * 3.4 + phaseOffset) * (0.012 + 0.010 * idle);
       const { wind, strike } = swingPhases(u.swingAnim);
 
-      // Rapid jaunty skeletal sprint
+      // Rapid jaunty skeletal sprint smoothly settling to combat stance
       legL.hip.rotation.x = -stride * 0.72;
       legR.hip.rotation.x = stride * 0.72;
-      legL.knee.rotation.x = Math.max(0, strideCos * 0.75);
-      legR.knee.rotation.x = Math.max(0, -strideCos * 0.75);
+      legL.knee.rotation.x = Math.max(0, strideCos * 0.75) + 0.06 * idle;
+      legR.knee.rotation.x = Math.max(0, -strideCos * 0.75) + 0.06 * idle;
 
-      body.position.y = Math.abs(Math.sin(wp)) * 0.075 * move;
-      torso.rotation.x = 0.16 * move - wind * 0.20 + strike * 0.32;
-      torso.rotation.y = stride * 0.22 * move - wind * 0.35 + strike * 0.45;
-      head.rotation.z = Math.sin(wp * 0.5 + phaseOffset) * 0.10 * move + Math.sin(t * 5.0 + phaseOffset) * 0.04;
+      body.position.y = Math.abs(Math.sin(wp)) * 0.078 * move + breath;
+      torso.rotation.x = 0.16 * move - wind * 0.22 + strike * 0.34;
+      torso.rotation.y = stride * 0.22 - wind * 0.38 + strike * 0.48;
+      head.rotation.z = Math.sin(wp * 0.5 + phaseOffset) * 0.10 * move + Math.sin(t * 4.5 + phaseOffset) * 0.04;
       // Jaw chatters during sprint and snaps open on attack!
       jaw.rotation.x = 0.08 + Math.abs(Math.sin(t * 8.0 + phaseOffset)) * 0.08 * move + (wind + strike) * 0.35;
 
-      // Left arm flails jauntily
-      armL.sh.rotation.x = -0.35 + stride * 0.65;
+      // Left arm flails jauntily when running, poised when idle
+      armL.sh.rotation.x = -0.35 + stride * 0.65 + breath * 1.5;
       armL.el.rotation.x = -0.55;
 
-      // Right scimitar rapid hack!
-      armR.sh.rotation.x = -0.45 - stride * 0.55 - wind * 1.95 + strike * 1.25;
-      armR.sh.rotation.z = -0.20 - wind * 0.25 + strike * 0.15;
-      armR.el.rotation.x = -0.55 - wind * 0.35 + strike * 0.40;
+      // Right scimitar rapid cubic hack!
+      armR.sh.rotation.x = -0.45 - stride * 0.55 - wind * 2.02 + strike * 1.30;
+      armR.sh.rotation.z = -0.20 - wind * 0.26 + strike * 0.16;
+      armR.el.rotation.x = -0.55 - wind * 0.36 + strike * 0.42;
     },
   };
 }
@@ -1373,6 +1444,8 @@ function buildAutomaton(team) {
   addMesh(cleaver, cyl, pal.glow, 0.015, 0.48, 0, 0, 0, 0, 0.015, 0.62, 0.030);
 
   // Ready combat stance
+  const BASE_SCALE = 1.12;
+  body.scale.setScalar(BASE_SCALE);
   armL.sh.rotation.set(-0.28, 0, 0.16);
   armL.el.rotation.set(-0.46, 0, 0);
   armR.sh.rotation.set(-0.46, 0, -0.18);
@@ -1382,14 +1455,19 @@ function buildAutomaton(team) {
 
   return {
     root,
-    headHeight: 2.12,
+    headHeight: 2.38,
     setHitFlash: pal.setHitFlash,
     animate(u, dt, animT) {
+      applySpawnSquash(body, u, BASE_SCALE);
+      if (u && u.frozenTimer > 0) return;
+
       const t = animT || 0;
       const wp = u.walkPhase || 0;
-      const move = motion.update(wp, dt);
+      const move = motion.update(u, wp, dt);
       const stride = Math.sin(wp) * move;
       const strideCos = Math.cos(wp) * move;
+      const idle = 1 - move;
+      const breath = Math.sin(t * 2.6 + (u.id || 0)) * (0.014 + 0.010 * idle);
       const { wind, strike } = swingPhases(u.swingAnim);
 
       // Subtle robotic energy pulse
@@ -1399,20 +1477,20 @@ function buildAutomaton(team) {
       // Crisp heavy mechanical stride
       legL.hip.rotation.x = -stride * 0.62;
       legR.hip.rotation.x = stride * 0.62;
-      legL.knee.rotation.x = Math.max(0, strideCos * 0.58) + 0.08 * (1 - move);
-      legR.knee.rotation.x = Math.max(0, -strideCos * 0.58) + 0.08 * (1 - move);
+      legL.knee.rotation.x = Math.max(0, strideCos * 0.58) + 0.08 * idle;
+      legR.knee.rotation.x = Math.max(0, -strideCos * 0.58) + 0.08 * idle;
 
-      body.position.y = Math.abs(Math.sin(wp)) * 0.07 * move;
-      torso.rotation.x = 0.12 * move - wind * 0.30 + strike * 0.42;
-      torso.rotation.y = stride * 0.12 * move - wind * 0.36 + strike * 0.34;
+      body.position.y = Math.abs(Math.sin(wp)) * 0.072 * move + breath;
+      torso.rotation.x = 0.12 * move - wind * 0.32 + strike * 0.44;
+      torso.rotation.y = stride * 0.12 - wind * 0.38 + strike * 0.36;
       head.rotation.y = -torso.rotation.y * 0.5;
 
-      armL.sh.rotation.x = -0.28 + stride * 0.45 + strike * 0.35;
+      armL.sh.rotation.x = -0.28 + stride * 0.45 + breath * 1.2 + strike * 0.35;
       armL.el.rotation.x = -0.46;
 
-      // Massive devastating overhead broad-cleaver chop!
-      armR.sh.rotation.x = -0.46 - stride * 0.38 - wind * 2.25 + strike * 1.45;
-      armR.sh.rotation.z = -0.18 - wind * 0.22 + strike * 0.18;
+      // Massive devastating cubic overhead broad-cleaver chop!
+      armR.sh.rotation.x = -0.46 - stride * 0.38 - wind * 2.28 + strike * 1.48;
+      armR.sh.rotation.z = -0.18 - wind * 0.24 + strike * 0.18;
       armR.el.rotation.x = -0.52 - wind * 0.42 + strike * 0.45;
     },
   };
@@ -1617,6 +1695,8 @@ function buildValkyrie(team) {
   addMesh(axeHead, sph, pal.goldBright, 0, -0.06, 0, 0, 0, 0, 0.052, 0.03, 0.052);
 
   // Default battle-ready pose
+  const BASE_SCALE = 1.15;
+  body.scale.setScalar(BASE_SCALE);
   axeAssembly.rotation.set(0.12, -0.24, -0.22);
   armL.rotation.set(-0.55, 0.28, 0.15);
   armR.rotation.set(-0.55, -0.28, -0.15);
@@ -1625,25 +1705,41 @@ function buildValkyrie(team) {
 
   return {
     root,
-    headHeight: 2.06,
+    headHeight: 2.20,
     setHitFlash: pal.setHitFlash,
     animate(u, dt, animT) {
+      applySpawnSquash(body, u, BASE_SCALE);
+      if (u && u.frozenTimer > 0) return;
+
       const t = animT || 0;
       const wp = u.walkPhase || 0;
-      const move = motion.update(wp, dt);
+      const move = motion.update(u, wp, dt);
       const stride = Math.sin(wp) * move;
       const strideCos = Math.cos(wp) * move;
+      const idle = 1 - move;
+      const breath = Math.sin(t * 2.9 + (u.id || 0)) * (0.014 + 0.010 * idle);
       const s = u.swingAnim > 0 ? Math.min(1, u.swingAnim) : 0;
-      const p = 1 - s;
 
-      // Full dramatic 360-degree whirl on u.swingAnim!
+      // Full dramatic 360-degree cubic whirl on u.swingAnim (1 -> 0):
+      //   1.0 -> 0.72: coiled counter-twist anticipation
+      //   0.72 -> 0.24: explosive cubic 360° whip
+      //   0.24 -> 0.00: smooth deceleration follow-through
       let spinAngle = 0;
       let spinIntensity = 0;
       if (s > 0.0001) {
-        // Fast whipping start, clean smooth finish at full 2*PI
-        const eased = 1 - Math.pow(1 - p, 2.3);
-        spinAngle = -eased * Math.PI * 2;
-        spinIntensity = Math.sin(p * Math.PI);
+        if (s >= 0.72) {
+          const wt = smoothCubic((1.0 - s) / 0.28);
+          spinAngle = wt * 0.42;
+          spinIntensity = wt * 0.45;
+        } else if (s >= 0.24) {
+          const st = easeInOutCubic((0.72 - s) / 0.48);
+          spinAngle = 0.42 - st * (Math.PI * 2 + 0.42);
+          spinIntensity = 0.45 + Math.sin(((0.72 - s) / 0.48) * Math.PI) * 0.55;
+        } else {
+          const rt = smoothCubic((0.24 - s) / 0.24);
+          spinAngle = -Math.PI * 2;
+          spinIntensity = (1 - rt) * 0.45;
+        }
       }
 
       spinGroup.rotation.y = spinAngle;
@@ -1651,20 +1747,20 @@ function buildValkyrie(team) {
       // Legs march cleanly (plant wide during spin!)
       legL.hip.rotation.x = -stride * 0.56 * (1 - spinIntensity * 0.7);
       legR.hip.rotation.x = stride * 0.56 * (1 - spinIntensity * 0.7);
-      legL.knee.rotation.x = Math.max(0, strideCos * 0.55) + spinIntensity * 0.25;
-      legR.knee.rotation.x = Math.max(0, -strideCos * 0.55) + spinIntensity * 0.25;
+      legL.knee.rotation.x = Math.max(0, strideCos * 0.55) + 0.06 * idle + spinIntensity * 0.25;
+      legR.knee.rotation.x = Math.max(0, -strideCos * 0.55) + 0.06 * idle + spinIntensity * 0.25;
 
-      body.position.y = Math.abs(Math.sin(wp)) * 0.065 * move - spinIntensity * 0.06;
-      torso.rotation.x = 0.10 * move + spinIntensity * 0.20;
-      torso.rotation.y = stride * 0.16 * move;
+      body.position.y = Math.abs(Math.sin(wp)) * 0.068 * move + breath - spinIntensity * 0.06;
+      torso.rotation.x = 0.10 * move + spinIntensity * 0.22;
+      torso.rotation.y = stride * 0.16;
 
       // Ginger braids sway while running and whip centrifugally outward during spin!
-      hairPivot.rotation.x = 0.12 + 0.18 * move + spinIntensity * 0.85 + Math.sin(t * 3.5) * 0.04;
-      hairPivot.rotation.z = stride * 0.18 * move + spinIntensity * 0.35;
+      hairPivot.rotation.x = 0.12 + 0.18 * move + spinIntensity * 0.88 + Math.sin(t * 3.5 + (u.id || 0)) * 0.04;
+      hairPivot.rotation.z = stride * 0.18 + spinIntensity * 0.35;
 
       // Battle-axe levels out horizontally at full sweeping extension during 360° spin!
       axeAssembly.position.z = 0.26 + spinIntensity * 0.22;
-      axeAssembly.position.y = 0.24 - spinIntensity * 0.04;
+      axeAssembly.position.y = 0.24 + breath * 0.8 - spinIntensity * 0.04;
       axeAssembly.rotation.set(
         0.12 * (1 - spinIntensity),
         -0.24 * (1 - spinIntensity),
@@ -1684,8 +1780,11 @@ function buildValkyrie(team) {
 function buildRunner(team) {
   const pal = createPalette(team);
   const root = new THREE.Group();
+  const BASE_SCALE = 1.08;
+  const squashRoot = addGroup(root, 0, 0, 0);
+  squashRoot.scale.setScalar(BASE_SCALE);
   // Whole boar+rider assembly pitches smoothly during river jump!
-  const mountPivot = addGroup(root, 0, 0.56, 0);
+  const mountPivot = addGroup(squashRoot, 0, 0.56, 0);
 
   const sph = getUnitSphere();
   const smoothSph = getSmoothSphere();
@@ -1907,58 +2006,63 @@ function buildRunner(team) {
   rElR.rotation.set(-0.55, 0, 0);
 
   const motion = makeMotionTracker();
+  let jumpBlend = 0;
 
   return {
     root,
-    headHeight: 2.34,
+    headHeight: 2.52,
     setHitFlash: pal.setHitFlash,
     animate(u, dt, animT) {
+      applySpawnSquash(squashRoot, u, BASE_SCALE);
+      if (u && u.frozenTimer > 0) return;
+
       const t = animT || 0;
+      const safeDt = Math.min(0.1, Math.max(0.001, dt || 0.016));
       const wp = u.walkPhase || 0;
-      const move = motion.update(wp, dt);
+      const move = motion.update(u, wp, dt);
+      const idle = 1 - move;
       const { wind, strike } = swingPhases(u.swingAnim);
 
-      if (u.jumping) {
-        // Dramatic River Leap: pitch nose-UP on takeoff, level at apex, nose-DOWN into landing!
-        const jp = Math.max(0, Math.min(1, u.jumpProgress || 0));
-        mountPivot.rotation.x = -Math.cos(jp * Math.PI) * 0.62;
-        mountPivot.position.y = 0.56 + Math.sin(jp * Math.PI) * 0.16;
-        // Heroic leaping boar legs: front stretched forward, rear kicked back!
-        bLegFL.rotation.x = -0.85;
-        bLegFR.rotation.x = -0.75;
-        bLegBL.rotation.x = 0.88;
-        bLegBR.rotation.x = 0.78;
-        boarHead.rotation.x = -0.18;
-        riderTorso.rotation.x = 0.15;
-        // Warrior raises warhammer skyward mid-leap!
-        rArmR.rotation.x = -2.45;
-        rArmR.rotation.z = -0.35;
-        rElR.rotation.x = -0.30;
-        return;
-      }
+      const targetJump = u.jumping ? 1 : 0;
+      jumpBlend += (targetJump - jumpBlend) * Math.min(1, safeDt * 16);
 
       // Bounding War-Boar Gallop Cycle
       const gFront = Math.sin(wp) * move;
       const gBack = Math.sin(wp + 2.35) * move;
-      bLegFL.rotation.x = -gFront * 0.78;
-      bLegFR.rotation.x = -Math.sin(wp + 0.45) * move * 0.78;
-      bLegBL.rotation.x = -gBack * 0.78;
-      bLegBR.rotation.x = -Math.sin(wp + 2.80) * move * 0.78;
+      const runFL = -gFront * 0.78;
+      const runFR = -Math.sin(wp + 0.45) * move * 0.78;
+      const runBL = -gBack * 0.78;
+      const runBR = -Math.sin(wp + 2.80) * move * 0.78;
 
-      mountPivot.position.y = 0.56 + Math.abs(Math.sin(wp)) * 0.11 * move + Math.sin(t * 3.0) * 0.015;
-      mountPivot.rotation.x = Math.cos(wp) * 0.10 * move;
-      boarHead.rotation.x = -Math.cos(wp) * 0.08 * move + Math.sin(t * 4.0) * 0.03;
+      const jp = Math.max(0, Math.min(1, u.jumpProgress || 0));
+      const jumpPitch = -Math.cos(jp * Math.PI) * 0.62;
+      const jumpLift = Math.sin(jp * Math.PI) * 0.16;
+
+      bLegFL.rotation.x = runFL * (1 - jumpBlend) + -0.85 * jumpBlend;
+      bLegFR.rotation.x = runFR * (1 - jumpBlend) + -0.75 * jumpBlend;
+      bLegBL.rotation.x = runBL * (1 - jumpBlend) + 0.88 * jumpBlend;
+      bLegBR.rotation.x = runBR * (1 - jumpBlend) + 0.78 * jumpBlend;
+
+      const breath = Math.sin(t * 3.0 + (u.id || 0)) * (0.014 + 0.010 * idle);
+      const runY = 0.56 + Math.abs(Math.sin(wp)) * 0.11 * move + breath;
+      const runPitch = Math.cos(wp) * 0.10 * move;
+      mountPivot.position.y = runY * (1 - jumpBlend) + (0.56 + jumpLift) * jumpBlend;
+      mountPivot.rotation.x = runPitch * (1 - jumpBlend) + jumpPitch * jumpBlend;
+      boarHead.rotation.x = (-Math.cos(wp) * 0.08 * move + Math.sin(t * 4.0 + (u.id || 0)) * 0.03) * (1 - jumpBlend) + -0.18 * jumpBlend;
 
       // Rider bounces in saddle and smashes warhammer overhead!
-      rider.position.y = 0.40 + Math.abs(Math.cos(wp)) * 0.05 * move;
-      riderTorso.rotation.x = 0.12 * move - wind * 0.28 + strike * 0.46;
-      riderTorso.rotation.y = -wind * 0.30 + strike * 0.35;
-      rArmL.rotation.x = -0.72 + Math.cos(wp) * 0.10 * move;
+      rider.position.y = 0.40 + Math.abs(Math.cos(wp)) * 0.05 * move * (1 - jumpBlend);
+      riderTorso.rotation.x = (0.12 * move - wind * 0.30 + strike * 0.48) * (1 - jumpBlend) + 0.15 * jumpBlend;
+      riderTorso.rotation.y = (-wind * 0.32 + strike * 0.36) * (1 - jumpBlend);
+      rArmL.rotation.x = -0.72 + Math.cos(wp) * 0.10 * move * (1 - jumpBlend);
 
-      // Overhead warhammer smash!
-      rArmR.rotation.x = -0.95 - Math.sin(wp) * 0.18 * move - wind * 1.65 + strike * 1.55;
-      rArmR.rotation.z = -0.24 - wind * 0.22 + strike * 0.20;
-      rElR.rotation.x = -0.55 - wind * 0.30 + strike * 0.45;
+      // Overhead cubic warhammer smash (or raised skyward mid-leap!)
+      const runArmR = -0.95 - Math.sin(wp) * 0.18 * move - wind * 1.68 + strike * 1.58;
+      const runArmRZ = -0.24 - wind * 0.24 + strike * 0.22;
+      const runElR = -0.55 - wind * 0.32 + strike * 0.46;
+      rArmR.rotation.x = runArmR * (1 - jumpBlend) + -2.45 * jumpBlend;
+      rArmR.rotation.z = runArmRZ * (1 - jumpBlend) + -0.35 * jumpBlend;
+      rElR.rotation.x = runElR * (1 - jumpBlend) + -0.30 * jumpBlend;
     },
   };
 }
@@ -2233,6 +2337,8 @@ function buildGrandChang(team) {
   addMesh(greatsword, cyl, pal.goldBright, 0, 0.34, 0, 0, 0, 0, 0.045, 0.32, 0.038);
 
   // Regal default stance
+  const BASE_SCALE = 1.04;
+  body.scale.setScalar(BASE_SCALE);
   armL.rotation.set(-0.26, 0.12, 0.18);
   elL.rotation.set(-0.42, 0, 0);
   armR.rotation.set(-0.42, -0.10, -0.22);
@@ -2243,16 +2349,20 @@ function buildGrandChang(team) {
 
   return {
     root,
-    headHeight: 2.98,
+    headHeight: 3.16,
     setHitFlash: pal.setHitFlash,
     animate(u, dt, animT) {
+      applySpawnSquash(body, u, BASE_SCALE);
+      if (u && u.frozenTimer > 0) return;
+
       const t = animT || 0;
       const safeDt = Math.min(0.1, Math.max(0.001, dt || 0.016));
       const wp = u.walkPhase || 0;
-      const move = motion.update(wp, dt);
+      const move = motion.update(u, wp, dt);
       const stride = Math.sin(wp) * move;
       const strideCos = Math.cos(wp) * move;
-      const breath = Math.sin(t * 2.2 + (u.id || 0)) * 0.022;
+      const idle = 1 - move;
+      const breath = Math.sin(t * 2.2 + (u.id || 0)) * (0.020 + 0.014 * idle);
       const { wind, strike } = swingPhases(u.swingAnim);
 
       // Smoothly blend into aggressive Charging Lance Stance when u.charging is true!
@@ -2274,8 +2384,8 @@ function buildGrandChang(team) {
       body.position.y = Math.abs(Math.sin(wp)) * (0.07 + chargeBlend * 0.05) * move + breath;
 
       // Torso: leans aggressively forward during charge, unleashes massive horizontal cleave on swing!
-      torso.rotation.x = 0.08 * move + chargeBlend * 0.34 - wind * 0.14 + strike * 0.22;
-      torso.rotation.y = stride * 0.14 * move - chargeBlend * 0.24 - wind * 0.85 + strike * 1.15;
+      torso.rotation.x = 0.08 * move + chargeBlend * 0.34 - wind * 0.16 + strike * 0.24;
+      torso.rotation.y = stride * 0.14 - chargeBlend * 0.24 - wind * 0.88 + strike * 1.18;
       head.rotation.y = -torso.rotation.y * 0.65;
       head.rotation.x = -torso.rotation.x * 0.55;
 
@@ -2288,7 +2398,7 @@ function buildGrandChang(team) {
       cape1.rotation.z = -torso.rotation.y * 0.18;
 
       // Left armored gauntlet balances charge & sweeping cleave
-      armL.rotation.x = -0.26 + stride * 0.32 + chargeBlend * 0.55 + strike * 0.45;
+      armL.rotation.x = -0.26 + stride * 0.32 + breath * 1.1 + chargeBlend * 0.55 + strike * 0.45;
       armL.rotation.z = 0.18 + chargeBlend * 0.25 + strike * 0.35;
       elL.rotation.x = -0.42 - chargeBlend * 0.30;
 
@@ -2303,10 +2413,10 @@ function buildGrandChang(team) {
       const cArmX = baseArmX * (1 - chargeBlend) + lanceArmX * chargeBlend;
       const cElX = -0.45 * (1 - chargeBlend) + lanceElX * chargeBlend;
 
-      // Horizontal cleave swing
-      armR.rotation.x = cArmX - wind * 0.85 - strike * 0.32;
-      armR.rotation.y = -0.10 - wind * 0.75 + strike * 1.25;
-      armR.rotation.z = -0.22 + chargeBlend * 0.14 - wind * 0.75 + strike * 0.65;
+      // Horizontal cubic cleave swing
+      armR.rotation.x = cArmX - wind * 0.88 - strike * 0.34;
+      armR.rotation.y = -0.10 - wind * 0.78 + strike * 1.28;
+      armR.rotation.z = -0.22 + chargeBlend * 0.14 - wind * 0.78 + strike * 0.68;
       elR.rotation.x = cElX + wind * 0.15 + strike * 0.20;
       greatsword.rotation.x = Math.PI * 0.35 * (1 - chargeBlend) + lanceSwordX * chargeBlend + strike * 0.22;
       greatsword.rotation.z = (wind + strike) * 0.65;
@@ -2320,13 +2430,16 @@ function buildGrandChang(team) {
 function buildChangCannon(team) {
   const pal = createPalette(team);
   const root = new THREE.Group();
+  const BASE_SCALE = 1.08;
+  const squashRoot = addGroup(root, 0, 0, 0);
+  squashRoot.scale.setScalar(BASE_SCALE);
 
   const sph = getUnitSphere();
   const smoothSph = getSmoothSphere();
   const cyl = getUnitCyl();
 
   // Carriage assembly (jolts slightly backward on firing recoil)
-  const carriage = addGroup(root, 0, 0, 0.18);
+  const carriage = addGroup(squashRoot, 0, 0, 0.18);
 
   // --- TWO Large Detailed Spoked 3D Wooden Wheels (radius = 0.48, hub at y = 0.48 -> rim at y = 0!) ---
   const wheelR = 0.48;
@@ -2470,7 +2583,7 @@ function buildChangCannon(team) {
   barrelPivot.rotation.x = -0.14;
 
   // --- Sculpted 3D Royal Engineer Crewman Pushing Behind Carriage (z = -0.96, feet at y = 0) ---
-  const eng = addGroup(root, 0, 0, -0.84);
+  const eng = addGroup(squashRoot, 0, 0, -0.84);
   const engThighGeo = cachedGeo('cc_ethigh', () => new THREE.CapsuleGeometry(0.078, 0.16, 5, 10));
 
   function makeEngLeg(side) {
@@ -2561,16 +2674,21 @@ function buildChangCannon(team) {
 
   return {
     root,
-    headHeight: 2.18,
+    headHeight: 2.35,
     setHitFlash: pal.setHitFlash,
     animate(u, dt, animT) {
+      applySpawnSquash(squashRoot, u, BASE_SCALE);
+      if (u && u.frozenTimer > 0) return;
+
       const t = animT || 0;
       const wp = u.walkPhase || 0;
-      const move = motion.update(wp, dt);
+      const move = motion.update(u, wp, dt);
       const stride = Math.sin(wp) * move;
       const strideCos = Math.cos(wp) * move;
+      const idle = 1 - move;
+      const breath = Math.sin(t * 2.6 + (u.id || 0)) * (0.010 + 0.008 * idle);
       const rec = u.recoil > 0 ? Math.min(1, u.recoil) : 0;
-      const recKick = Math.pow(rec, 1.4);
+      const recKick = rec > 0.0001 ? smoothCubic(rec) * Math.pow(rec, 0.5) : 0;
 
       // Spoked wooden wheels rotate smoothly with u.wheelRot!
       const wRot = (u.wheelRot || 0) - recKick * 0.22;
@@ -2592,7 +2710,7 @@ function buildChangCannon(team) {
       eLegL.knee.rotation.x = Math.max(0, strideCos * 0.55) + 0.12;
       eLegR.knee.rotation.x = Math.max(0, -strideCos * 0.55) + 0.12;
 
-      eng.position.y = Math.abs(Math.sin(wp)) * 0.05 * move;
+      eng.position.y = Math.abs(Math.sin(wp)) * 0.05 * move + breath;
       eng.position.z = -0.84 - recKick * 0.08;
       engTorso.rotation.x = 0.20 + move * 0.12 - recKick * 0.26;
       engHead.rotation.x = -engTorso.rotation.x * 0.65;
