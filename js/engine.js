@@ -293,6 +293,7 @@
           beamTime: 0,
           beamTier: 0,
           wingPhase: Math.random() * Math.PI * 2,
+          walkPhase: Math.random() * Math.PI * 2,
           wheelRot: 0,
         };
         this.units.push(u);
@@ -743,9 +744,9 @@
         if (!u.alive) continue;
 
         if (u.hitFlash > 0) u.hitFlash = Math.max(0, u.hitFlash - dt);
-        if (u.swingAnim > 0) u.swingAnim = Math.max(0, u.swingAnim - dt * 4.5);
-        if (u.recoil > 0) u.recoil = Math.max(0, u.recoil - dt * 5);
-        if (u.card.flying) u.wingPhase += dt * 11;
+        if (u.swingAnim > 0) u.swingAnim = Math.max(0, u.swingAnim - dt * 2.6);
+        if (u.recoil > 0) u.recoil = Math.max(0, u.recoil - dt * 4.2);
+        if (u.card.flying) u.wingPhase += dt * 10.5;
 
         // Deploy clock
         if (u.deployTimer > 0) {
@@ -891,7 +892,8 @@
           const moved = dist(u.x, u.y, nx, ny);
           u.x = clamp(nx, 0.65, D.GRID_COLS - 0.65);
           u.y = clamp(ny, 0.65, D.GRID_ROWS - 0.65);
-          u.wheelRot += moved * 2.4;
+          u.wheelRot += moved * 2.8;
+          u.walkPhase += moved * (u.cardId === 'skeletons' ? 8.5 : u.cardId === 'colossus' ? 4.4 : 6.4);
 
           if (u.card.chargeDist) {
             u.moveDist += moved;

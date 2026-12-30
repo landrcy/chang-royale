@@ -196,8 +196,8 @@
 
         for (let i = 0; i < groundItems.length; i++) {
           const item = groundItems[i];
-          if (item.kind === 'tower') this._drawTower(ctx, P, item.ref);
-          else this._drawUnit(ctx, P, item.ref, engine);
+          if (item.kind === 'tower') this._drawTower(ctx, P, item.ref, animT);
+          else this._drawUnit(ctx, P, item.ref, engine, animT);
         }
 
         // 5. Inferno beams (above ground units)
@@ -207,7 +207,7 @@
         const airUnits = engine.units.filter((u) => u.alive && u.card.flying);
         airUnits.sort((a, b) => a.y - b.y);
         for (let i = 0; i < airUnits.length; i++) {
-          this._drawUnit(ctx, P, airUnits[i], engine);
+          this._drawUnit(ctx, P, airUnits[i], engine, animT);
         }
 
         // 7. Projectiles & in-flight spells
@@ -578,54 +578,86 @@
       }
     }
 
-    _drawTower(ctx, P, tower) {
+    _drawTower(ctx, P, tower, animT) {
       const t = this.tile;
       const cx = this.gx(tower.x);
       const cy = this.gy(tower.y);
       const isKing = tower.kind === 'king';
-      const w = (isKing ? 3.1 : 2.35) * t;
-      const h = (isKing ? 2.85 : 2.2) * t;
-      const elev = (isKing ? 0.65 : 0.48) * t;
+      const w = (isKing ? 3.15 : 2.38) * t;
+      const h = (isKing ? 2.55 : 2.02) * t;
+      const wallH = (isKing ? 1.15 : 0.85) * t;
       const teamCol = tower.team === 'player' ? P.player : P.enemy;
-      const teamDark = tower.team === 'player' ? P.playerDark : P.enemyDark;
 
       const x = cx - w * 0.5;
-      const y = cy - h * 0.5;
+      const baseBottom = cy + h * 0.45;
+      const ry = baseBottom - wallH - h;
 
       // Cast architectural shadow
       ctx.fillStyle = P.shadow;
-      ctx.fillRect(x + elev * 0.55, y + elev * 0.48, w, h);
+      ctx.fillRect(x + t * 0.32, baseBottom - h + t * 0.16, w, h);
 
-      // Extruded front base wall (2.5D thickness)
+      // Front 3D stone castle wall
       ctx.fillStyle = tower.hitFlash > 0 ? teamCol : P.plinthSide;
-      ctx.fillRect(x, y + h - elev * 0.65, w, elev * 0.65);
+      ctx.fillRect(x, ry + h, w, wallH);
 
-      // Main roof plinth shifted up by elev * 0.65
-      const ry = y - elev * 0.55;
+      // Masonry course line + arched entrance / royal Chang "C" banner on front wall
+      ctx.strokeStyle = P.inkSoft;
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(x, ry + h + wallH * 0.5);
+      ctx.lineTo(x + w, ry + h + wallH * 0.5);
+      ctx.stroke();
+
+      const banW = w * (isKing ? 0.34 : 0.32);
+      const banH = wallH * 0.86;
+      const banX = cx - banW * 0.5;
+      const banY = ry + h + 1;
+      ctx.fillStyle = teamCol;
+      ctx.beginPath();
+      ctx.moveTo(banX, banY);
+      ctx.lineTo(banX + banW, banY);
+      ctx.lineTo(banX + banW, banY + banH * 0.78);
+      ctx.lineTo(cx, banY + banH);
+      ctx.lineTo(banX, banY + banH * 0.78);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = P.ink;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+
+      if (isKing) {
+        ctx.fillStyle = P.board;
+        ctx.font = `700 ${Math.max(8, Math.round(t * 0.56))}px "Space Grotesk", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('C', cx, banY + banH * 0.44);
+      }
+
+      // Main roof deck
       ctx.fillStyle = tower.hitFlash > 0 ? P.board : P.plinth;
       ctx.fillRect(x, ry, w, h);
 
-      // Team trim band across front parapet
-      const bandH = Math.max(4, t * 0.28);
+      // Team trim band across front parapet edge
+      const bandH = Math.max(4, t * 0.24);
       ctx.fillStyle = teamCol;
       ctx.fillRect(x, ry + h - bandH, w, bandH);
 
-      // Crisp inner roof recess
+      // Inner roof platform recess
       const inset = t * 0.28;
       ctx.fillStyle = P.board;
-      ctx.fillRect(x + inset, ry + inset, w - inset * 2, h - inset * 2 - bandH * 0.5);
+      ctx.fillRect(x + inset, ry + inset, w - inset * 2, h - inset * 2 - bandH * 0.45);
 
-      // Crisp outer ink outline
+      // Outer crisp architectural outlines
       ctx.strokeStyle = P.ink;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.45;
       ctx.strokeRect(x, ry, w, h);
-      ctx.strokeRect(x, ry + h, w, elev * 0.65);
+      ctx.strokeRect(x, ry + h, w, wallH);
       ctx.strokeStyle = P.inkSoft;
       ctx.lineWidth = 1;
-      ctx.strokeRect(x + inset, ry + inset, w - inset * 2, h - inset * 2 - bandH * 0.5);
+      ctx.strokeRect(x + inset, ry + inset, w - inset * 2, h - inset * 2 - bandH * 0.45);
 
-      // Corner battlements (4 architectural merlons)
-      const merl = t * 0.34;
+      // 3D Corner merlons / battlements
+      const merl = t * 0.36;
       ctx.fillStyle = P.plinth;
       ctx.strokeStyle = P.ink;
       ctx.lineWidth = 1.1;
@@ -640,79 +672,26 @@
         ctx.strokeRect(corners[i][0], corners[i][1], merl, merl);
       }
 
-      // Roof centerpiece: King "C" monogram when sleeping -> rising cannon turret when awake!
-      const roofCy = ry + (h - bandH) * 0.5;
-      if (isKing) {
-        if (!tower.awake || tower.wakeAnim < 0.45) {
-          // Minimalist Chang "C" seal embossed on roof
-          ctx.fillStyle = teamCol;
-          ctx.font = `700 ${Math.round(t * 1.18)}px "Space Grotesk", sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('C', cx, roofCy + 1);
-        } else {
-          // Elevated octagonal King turret
-          const rise = (tower.wakeAnim - 0.45) / 0.55;
-          const tr = t * 0.68 * (0.65 + 0.35 * rise);
-          ctx.save();
-          ctx.translate(cx, roofCy - rise * t * 0.14);
-          ctx.rotate(tower.aimAngle);
-          // Barrel
-          const kick = tower.recoil * t * 0.22;
-          ctx.fillStyle = teamDark;
-          ctx.strokeStyle = P.ink;
-          ctx.lineWidth = 1.3;
-          ctx.fillRect(0 - kick, -t * 0.22, t * 1.18, t * 0.44);
-          ctx.strokeRect(0 - kick, -t * 0.22, t * 1.18, t * 0.44);
-          // Turret cap
-          ctx.fillStyle = teamCol;
-          ctx.beginPath();
-          ctx.arc(0, 0, tr, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          // Tiny C crown stamp
-          ctx.rotate(-tower.aimAngle);
-          ctx.fillStyle = P.board;
-          ctx.font = `700 ${Math.round(t * 0.68)}px "Space Grotesk", sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('C', 0, 0.5);
-          ctx.restore();
-        }
-      } else {
-        // Wing Tower rotating diamond/crossbow turret
-        ctx.save();
-        ctx.translate(cx, roofCy);
-        ctx.rotate(tower.aimAngle);
-        const kick = tower.recoil * t * 0.15;
-        ctx.fillStyle = teamCol;
-        ctx.strokeStyle = P.ink;
-        ctx.lineWidth = 1.25;
-        ctx.beginPath();
-        ctx.moveTo(t * 0.72 - kick, 0);
-        ctx.lineTo(-t * 0.35 - kick, -t * 0.42);
-        ctx.lineTo(-t * 0.18 - kick, 0);
-        ctx.lineTo(-t * 0.35 - kick, t * 0.42);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      }
-
       // Structural damage cracks below 55% HP
       const hpRatio = tower.hp / tower.maxHp;
       if (hpRatio < 0.55) {
         ctx.strokeStyle = P.ink;
-        ctx.lineWidth = 1;
+        ctx.lineWidth = 1.05;
         ctx.beginPath();
-        ctx.moveTo(x + w * 0.2, ry + h * 0.18);
-        ctx.lineTo(x + w * 0.36, ry + h * 0.35);
-        ctx.lineTo(x + w * 0.28, ry + h * 0.52);
+        ctx.moveTo(x + w * 0.2, ry + h + wallH * 0.15);
+        ctx.lineTo(x + w * 0.32, ry + h + wallH * 0.55);
+        ctx.lineTo(x + w * 0.25, ry + h + wallH * 0.9);
         if (hpRatio < 0.28) {
-          ctx.moveTo(x + w * 0.78, ry + h * 0.24);
-          ctx.lineTo(x + w * 0.62, ry + h * 0.46);
+          ctx.moveTo(x + w * 0.8, ry + h + wallH * 0.15);
+          ctx.lineTo(x + w * 0.68, ry + h + wallH * 0.72);
         }
         ctx.stroke();
+      }
+
+      // Live 3D Crowned Chang King or 3D Princess Archer standing atop the battlements!
+      const roofCy = ry + (h - bandH) * (isKing ? 0.68 : 0.60);
+      if (global.CRModels3D) {
+        global.CRModels3D.drawTowerFigure(ctx, this.theme, tower, cx, roofCy, t * 1.04, animT);
       }
 
       // Stun ring
@@ -720,16 +699,16 @@
         ctx.strokeStyle = P.accent;
         ctx.lineWidth = 1.8;
         ctx.beginPath();
-        ctx.arc(cx, roofCy, w * 0.58, 0, Math.PI * 2);
+        ctx.arc(cx, roofCy, w * 0.56, 0, Math.PI * 2);
         ctx.stroke();
       }
 
-      // Crisp architectural HP bar + numeric label
+      // Crisp architectural HP bar + numeric label above the 3D defender's head
       if (tower.awake || hpRatio < 1) {
         const barW = w * 0.96;
         const barH = Math.max(5, t * 0.26);
         const bx = cx - barW * 0.5;
-        const by = ry - barH - t * 0.28;
+        const by = ry - barH - t * (isKing ? 0.78 : 0.62);
 
         ctx.fillStyle = P.board;
         ctx.fillRect(bx, by, barW, barH);
@@ -739,7 +718,6 @@
         ctx.lineWidth = 1.1;
         ctx.strokeRect(bx, by, barW, barH);
 
-        // Crisp numeric HP
         ctx.fillStyle = P.ink;
         ctx.font = `700 ${Math.max(8, Math.round(t * 0.42))}px "JetBrains Mono", monospace`;
         ctx.textAlign = 'center';
@@ -748,42 +726,73 @@
       }
     }
 
-    _drawUnit(ctx, P, u, engine) {
+    _modelHeadHeight(cardId) {
+      switch (cardId) {
+        case 'colossus': return 2.45;
+        case 'grand_chang': return 2.45;
+        case 'inferno': return 2.35;
+        case 'runner': return 2.15;
+        case 'wizard': return 2.15;
+        case 'musketeer': return 1.98;
+        case 'automaton': return 1.92;
+        case 'knight': return 1.85;
+        case 'valkyrie': return 1.82;
+        case 'chang_cannon': return 1.68;
+        case 'archers': return 1.52;
+        case 'drake': return 1.48;
+        case 'cannon': return 1.45;
+        case 'minions': return 1.32;
+        case 'skeletons': return 1.24;
+        default: return 1.75;
+      }
+    }
+
+    _drawUnit(ctx, P, u, engine, animT) {
       const t = this.tile;
       const gx = this.gx(u.x);
       const gy = this.gy(u.y);
-      const lift = u.z * t * 0.55;
+      const lift = u.z * t * 0.72;
       const ux = gx;
       const uy = gy - lift;
       const r = u.radius * t;
 
       const teamCol = u.team === 'player' ? P.player : P.enemy;
-      const teamLight = u.team === 'player' ? P.playerLight : P.enemyLight;
-      const teamDark = u.team === 'player' ? P.playerDark : P.enemyDark;
 
-      // Ground cast shadow (clearly separated for flying & leaping units!)
+      // Ground cast shadow (clearly separated for flying & river-jumping units!)
       ctx.fillStyle = P.shadow;
       ctx.beginPath();
-      const shScale = u.card.flying ? 0.78 : 1.0;
+      const shScale = u.card.flying ? 0.88 : 1.08;
       ctx.ellipse(
-        gx + (u.card.flying ? t * 0.25 : t * 0.12),
-        gy + (u.card.flying ? t * 0.28 : t * 0.12),
-        r * 0.95 * shScale,
-        r * 0.58 * shScale,
+        gx + (u.card.flying ? t * 0.24 : t * 0.1),
+        gy + (u.card.flying ? t * 0.30 : t * 0.08),
+        Math.max(t * 0.36, r * 1.15 * shScale),
+        Math.max(t * 0.22, r * 0.68 * shScale),
         0,
         0,
         Math.PI * 2
       );
       ctx.fill();
 
+      // Subtle architectural team footing ring so friend vs foe reads in 0.1s
+      if (!u.card.flying && !u.isBuilding) {
+        ctx.save();
+        ctx.strokeStyle = teamCol;
+        ctx.globalAlpha = u.deployTimer > 0 ? 0.35 : 0.52;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.ellipse(gx, gy + t * 0.05, Math.max(t * 0.38, r * 1.08), Math.max(t * 0.22, r * 0.62), 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       // Deploy countdown clock ring
       if (u.deployTimer > 0) {
         const prog = 1 - u.deployTimer / u.deployMax;
         ctx.save();
         ctx.strokeStyle = teamCol;
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.1;
         ctx.beginPath();
-        ctx.arc(gx, gy, r * 1.35, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
+        ctx.arc(gx, gy, Math.max(t * 0.55, r * 1.45), -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
@@ -791,273 +800,53 @@
       // Grand Chang charge speed chevrons
       if (u.charging) {
         ctx.save();
-        ctx.translate(ux, uy);
+        ctx.translate(ux, uy - t * 0.5);
         ctx.rotate(u.facing + Math.PI);
-        ctx.strokeStyle = P.gold;
-        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = P.goldLight;
+        ctx.lineWidth = 1.8;
         for (let k = 0; k < 2; k++) {
-          const ox = r * (1.25 + k * 0.55);
+          const ox = r * (1.35 + k * 0.55);
           ctx.beginPath();
-          ctx.moveTo(ox + t * 0.25, -r * 0.45);
+          ctx.moveTo(ox + t * 0.28, -r * 0.45);
           ctx.lineTo(ox, 0);
-          ctx.lineTo(ox + t * 0.25, r * 0.45);
+          ctx.lineTo(ox + t * 0.28, r * 0.45);
           ctx.stroke();
         }
         ctx.restore();
       }
 
-      // Draw distinct geometric silhouette per card shape
+      // Draw full articulated 3D low-poly HD character/building model!
       ctx.save();
-      ctx.translate(ux, uy);
-      if (u.deployTimer > 0) ctx.globalAlpha = 0.65;
-
-      const fillCol = u.hitFlash > 0 ? P.board : teamCol;
-      ctx.fillStyle = fillCol;
-      ctx.strokeStyle = P.ink;
-      ctx.lineWidth = Math.max(1.15, t * 0.068);
-
-      const shape = u.card.shape;
-      if (shape === 'monolith') {
-        // Colossus — massive 3-tone architectural block
-        const w = r * 1.85;
-        const h = r * 1.65;
-        ctx.fillStyle = u.hitFlash > 0 ? P.board : teamDark;
-        ctx.fillRect(-w * 0.5, -h * 0.25, w, h * 0.72);
-        ctx.fillStyle = fillCol;
-        ctx.fillRect(-w * 0.5, -h * 0.68, w, h * 0.78);
-        ctx.strokeRect(-w * 0.5, -h * 0.68, w, h * 1.15);
-        // Inner shoulder plates
-        ctx.fillStyle = P.board;
-        ctx.fillRect(-w * 0.26, -h * 0.48, w * 0.52, h * 0.24);
-        ctx.strokeRect(-w * 0.26, -h * 0.48, w * 0.52, h * 0.24);
-      } else if (shape === 'champion') {
-        // Grand Chang — crowned armored hexagonal Champion with golden crest & cleave blade
-        ctx.rotate(u.facing);
-        // Cleave blade on side
-        const swing = u.swingAnim * 1.1;
-        ctx.save();
-        ctx.rotate(-0.4 + swing);
-        ctx.fillStyle = P.plinth;
-        ctx.fillRect(r * 0.3, r * 0.45, r * 1.1, r * 0.28);
-        ctx.strokeRect(r * 0.3, r * 0.45, r * 1.1, r * 0.28);
-        ctx.restore();
-        // Hex body
-        this._poly(ctx, 6, r * 1.05);
-        ctx.fill();
-        ctx.stroke();
-        // Golden Chang Crown emblem on top
-        ctx.rotate(-u.facing);
-        ctx.fillStyle = u.charging ? P.goldLight : P.board;
-        ctx.font = `700 ${Math.max(9, Math.round(r * 1.15))}px "Space Grotesk", sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('C', 0, 0.5);
-      } else if (shape === 'carriage') {
-        // Chang Cannon — rolling spoked siege carriage with heavy barrel
-        ctx.rotate(u.facing);
-        // Side wheels
-        ctx.fillStyle = P.plinth;
-        ctx.fillRect(-r * 0.65, -r * 1.02, r * 1.1, r * 0.28);
-        ctx.strokeRect(-r * 0.65, -r * 1.02, r * 1.1, r * 0.28);
-        ctx.fillRect(-r * 0.65, r * 0.74, r * 1.1, r * 0.28);
-        ctx.strokeRect(-r * 0.65, r * 0.74, r * 1.1, r * 0.28);
-        // Carriage frame
-        ctx.fillStyle = fillCol;
-        ctx.fillRect(-r * 0.85, -r * 0.68, r * 1.45, r * 1.36);
-        ctx.strokeRect(-r * 0.85, -r * 0.68, r * 1.45, r * 1.36);
-        // Heavy mortar barrel with recoil
-        const kick = u.recoil * r * 0.35;
-        ctx.fillStyle = P.goldLight;
-        ctx.fillRect(-r * 0.2 - kick, -r * 0.32, r * 1.45, r * 0.64);
-        ctx.strokeRect(-r * 0.2 - kick, -r * 0.32, r * 1.45, r * 0.64);
-      } else if (shape === 'kite') {
-        // Paper Drake — origami folded wings flapping smoothly
-        ctx.rotate(u.facing);
-        const flap = Math.sin(u.wingPhase) * r * 0.38;
-        ctx.fillStyle = fillCol;
-        ctx.beginPath();
-        ctx.moveTo(r * 1.25, 0);
-        ctx.lineTo(-r * 0.15, -r * 1.35 + flap);
-        ctx.lineTo(-r * 0.85, -r * 0.25);
-        ctx.lineTo(-r * 1.1, 0);
-        ctx.lineTo(-r * 0.85, r * 0.25);
-        ctx.lineTo(-r * 0.15, r * 1.35 - flap);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        // Center paper fold spine
-        ctx.beginPath();
-        ctx.moveTo(r * 1.2, 0);
-        ctx.lineTo(-r * 1.0, 0);
-        ctx.stroke();
-      } else if (shape === 'wing') {
-        // Sky Minions — crisp dart flyers
-        ctx.rotate(u.facing);
-        const flap = Math.sin(u.wingPhase) * r * 0.25;
-        ctx.beginPath();
-        ctx.moveTo(r * 1.15, 0);
-        ctx.lineTo(-r * 0.65, -r * 1.1 + flap);
-        ctx.lineTo(-r * 0.25, 0);
-        ctx.lineTo(-r * 0.65, r * 1.1 - flap);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      } else if (shape === 'turret') {
-        // Cannon Turret building
-        ctx.fillStyle = P.plinth;
-        this._poly(ctx, 8, r * 1.02);
-        ctx.fill();
-        ctx.stroke();
-        ctx.rotate(u.facing);
-        const kick = u.recoil * r * 0.25;
-        ctx.fillStyle = fillCol;
-        ctx.fillRect(-r * 0.25 - kick, -r * 0.28, r * 1.25, r * 0.56);
-        ctx.strokeRect(-r * 0.25 - kick, -r * 0.28, r * 1.25, r * 0.56);
-        ctx.beginPath();
-        ctx.arc(0, 0, r * 0.45, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      } else if (shape === 'spire') {
-        // Inferno Spire building
-        ctx.fillStyle = P.plinth;
-        ctx.fillRect(-r * 0.82, -r * 0.72, r * 1.64, r * 1.44);
-        ctx.strokeRect(-r * 0.82, -r * 0.72, r * 1.64, r * 1.44);
-        ctx.fillStyle = fillCol;
-        ctx.beginPath();
-        ctx.moveTo(0, -r * 1.25);
-        ctx.lineTo(r * 0.55, r * 0.35);
-        ctx.lineTo(-r * 0.55, r * 0.35);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        // Thermal lens at apex
-        ctx.fillStyle = u.beamTier === 2 ? P.goldLight : u.beamTier === 1 ? P.enemyLight : P.board;
-        ctx.beginPath();
-        ctx.arc(0, -r * 0.95, r * 0.28, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      } else if (shape === 'ring') {
-        // Whirl Blade — armored disk with sweeping arc edge
-        const spin = u.swingAnim * Math.PI * 2;
-        ctx.rotate(u.facing + spin);
-        ctx.beginPath();
-        ctx.arc(0, 0, r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = P.board;
-        ctx.fillRect(r * 0.55, -r * 0.45, r * 0.48, r * 0.9);
-        ctx.strokeRect(r * 0.55, -r * 0.45, r * 0.48, r * 0.9);
-      } else if (shape === 'hex') {
-        // Automaton — sharp horned hexagon
-        ctx.rotate(u.facing);
-        this._poly(ctx, 6, r * 1.05);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = P.board;
-        ctx.fillRect(r * 0.15, -r * 0.16, r * 0.95, r * 0.32);
-        ctx.strokeRect(r * 0.15, -r * 0.16, r * 0.95, r * 0.32);
-      } else if (shape === 'dart') {
-        // Bridge Runner — sleek forward wedge
-        ctx.rotate(u.facing);
-        ctx.beginPath();
-        ctx.moveTo(r * 1.25, 0);
-        ctx.lineTo(-r * 0.85, -r * 0.85);
-        ctx.lineTo(-r * 0.42, 0);
-        ctx.lineTo(-r * 0.85, r * 0.85);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      } else if (shape === 'prism') {
-        // Ink Mage — diamond + orbiting ink orb
-        ctx.rotate(u.facing);
-        this._poly(ctx, 4, r * 1.05);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = P.board;
-        ctx.beginPath();
-        ctx.arc(r * 0.78, 0, r * 0.32, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      } else if (shape === 'rifle') {
-        // Musketeer — crisp circle + long barrel
-        ctx.rotate(u.facing);
-        ctx.fillStyle = P.plinth;
-        ctx.fillRect(0, -r * 0.18, r * 1.45, r * 0.36);
-        ctx.strokeRect(0, -r * 0.18, r * 1.45, r * 0.36);
-        ctx.fillStyle = fillCol;
-        ctx.beginPath();
-        ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      } else if (shape === 'chevron') {
-        // Archers — clean triangle + bow arc
-        ctx.rotate(u.facing);
-        ctx.beginPath();
-        ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(r * 0.2, 0, r * 0.95, -0.8, 0.8);
-        ctx.stroke();
-      } else if (shape === 'dot') {
-        // Bone Swarm — crisp tiny inked skull circles
-        ctx.fillStyle = u.hitFlash > 0 ? teamLight : P.board;
-        ctx.beginPath();
-        ctx.arc(0, 0, r * 1.05, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = teamCol;
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-      } else {
-        // Knight (shielded vanguard)
-        ctx.rotate(u.facing);
-        ctx.beginPath();
-        ctx.arc(0, 0, r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        // Shield bar in front
-        ctx.fillStyle = P.board;
-        ctx.fillRect(r * 0.48, -r * 0.56, r * 0.36, r * 1.12);
-        ctx.strokeRect(r * 0.48, -r * 0.56, r * 0.36, r * 1.12);
+      if (u.deployTimer > 0) ctx.globalAlpha = 0.68;
+      if (global.CRModels3D) {
+        global.CRModels3D.drawCharacter(ctx, this.theme, u, ux, uy, t * 1.15, animT);
       }
 
       // Stun indicator ring
       if (u.stunTimer > 0) {
-        ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
         ctx.strokeStyle = P.accent;
         ctx.lineWidth = 1.8;
         ctx.beginPath();
-        ctx.arc(ux, uy, r * 1.38, 0, Math.PI * 2);
+        ctx.arc(ux, uy - t * 0.75, Math.max(t * 0.55, r * 1.45), 0, Math.PI * 2);
         ctx.stroke();
       }
       ctx.restore();
 
-      // Unit HP bar (show when damaged, building, or big unit)
+      // Unit HP bar cleanly above the 3D character's head/crown
       if (u.hp < u.maxHp || u.isBuilding || u.maxHp >= 1400) {
-        const bw = Math.max(18, r * 2.3);
-        const bh = 3.5;
+        const bw = Math.max(20, r * 2.5);
+        const bh = 3.8;
+        const headPx = this._modelHeadHeight(u.cardId) * t * 0.96;
         const bx = ux - bw * 0.5;
-        const by = uy - r - 8;
+        const by = uy - headPx - 6;
         ctx.fillStyle = P.board;
         ctx.fillRect(bx, by, bw, bh);
         ctx.fillStyle = teamCol;
         ctx.fillRect(bx, by, bw * Math.max(0, u.hp / u.maxHp), bh);
         ctx.strokeStyle = P.ink;
-        ctx.lineWidth = 0.85;
+        ctx.lineWidth = 0.9;
         ctx.strokeRect(bx, by, bw, bh);
       }
-    }
-
-    _poly(ctx, sides, rad) {
-      ctx.beginPath();
-      for (let i = 0; i < sides; i++) {
-        const a = (i / sides) * Math.PI * 2;
-        const px = Math.cos(a) * rad;
-        const py = Math.sin(a) * rad;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
     }
 
     _drawBeams(ctx, P, engine) {
@@ -1070,9 +859,9 @@
         if (!target) continue;
 
         const sx = this.gx(u.x);
-        const sy = this.gy(u.y) - u.radius * t * 0.95;
+        const sy = this.gy(u.y) - t * 1.85;
         const ex = this.gx(target.x);
-        const ey = this.gy(target.y) - (target.z ? target.z * t * 0.55 : 0);
+        const ey = this.gy(target.y) - (target.z ? target.z * t * 0.72 : t * 0.55);
         const w = u.beamTier === 2 ? 5.2 : u.beamTier === 1 ? 3.4 : 2.1;
 
         ctx.save();
