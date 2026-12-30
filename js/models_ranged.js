@@ -4,8 +4,9 @@
    Coordinate contract: +Y UP (base/feet at y = 0), +Z FORWARD
    ========================================================================== */
 
-import * as THREE from '../vendor/three.module.min.js';
-import { batchHeroRig } from './optimize3d.js';
+import * as _THREE from '../vendor/three.module.min.js';
+import { batchHeroRig, wrapLowPolyTHREE } from './optimize3d.js';
+const THREE = wrapLowPolyTHREE(_THREE);
 
 export const RANGED_IDS = [
   'archers',

@@ -153,19 +153,19 @@ export class ArenaRenderer3D {
     this.animT = 0;
     this.lastEngineRef = null;
 
-    // Three.js WebGL Renderer — Low-HD Pixelated 3D (antialias: false for razor-sharp pixels + huge FPS boost!)
+    // Three.js WebGL Renderer — Smooth Crisp HD (antialias: true, fast DPR <= 1.5, zero expensive shadowMap double-pass!)
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.webglCanvas,
-      antialias: false,
+      antialias: true,
       alpha: false,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(1);
+    this.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    this.renderer.setPixelRatio(this.dpr);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.BasicShadowMap;
+    this.renderer.shadowMap.enabled = false;
 
     // Main Arena Scene & Camera
     this.scene = new THREE.Scene();
@@ -376,17 +376,14 @@ export class ArenaRenderer3D {
     const rect = host.getBoundingClientRect();
     const w = Math.max(1, Math.round(rect.width || this.webglCanvas.clientWidth || 440));
     const h = Math.max(1, Math.round(rect.height || this.webglCanvas.clientHeight || 620));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
     this.cssW = w;
     this.cssH = h;
     this.dpr = dpr;
 
-    // Crisp Low-HD Pixelated 3D resolution (~220px wide -> retro-HD pixel aesthetic + 12x lower GPU fill-rate!)
-    const lowW = Math.max(176, Math.min(240, Math.round(w * 0.46)));
-    const lowH = Math.max(176, Math.round(lowW * (h / w)));
-    this.renderer.setPixelRatio(1);
-    this.renderer.setSize(lowW, lowH, false);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(w, h, false);
 
     if (this.hudCanvas) {
       this.hudCanvas.width = Math.round(w * dpr);
@@ -1184,8 +1181,8 @@ export class ArenaRenderer3D {
      ------------------------------------------------------------------------ */
   renderCardPortraits() {
     const portraits = {};
-    const captureSize = 68;
-    const outputSize = 68;
+    const captureSize = 160;
+    const outputSize = 144;
 
     // Save current renderer state so we restore seamlessly
     const prevSize = new THREE.Vector2();
@@ -1198,7 +1195,7 @@ export class ArenaRenderer3D {
     outCanvas.width = outputSize;
     outCanvas.height = outputSize;
     const outCtx = outCanvas.getContext('2d');
-    outCtx.imageSmoothingEnabled = false;
+    outCtx.imageSmoothingEnabled = true;
 
     // Dedicated Studio Scene with dramatic 3-point hero lighting & PMREM reflections
     const studioScene = new THREE.Scene();

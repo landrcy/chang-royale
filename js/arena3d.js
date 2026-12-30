@@ -7,7 +7,7 @@
    ========================================================================== */
 
 import * as THREE from '../vendor/three.module.min.js';
-import { batchStaticByMaterial } from './optimize3d.js';
+import { batchStaticByMaterial, batchHeroRig } from './optimize3d.js';
 
 const GRID_HALF_X = 9.0;
 const GRID_HALF_Z = 16.0;
@@ -183,8 +183,7 @@ function buildProceduralEnvMap(renderer, mode) {
 
 export function createEnvironmentLighting(scene, renderer) {
   if (renderer && renderer.shadowMap) {
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.BasicShadowMap;
+    renderer.shadowMap.enabled = false;
   }
 
   const daySkyTex = buildSkyTexture('day');
@@ -209,20 +208,10 @@ export function createEnvironmentLighting(scene, renderer) {
   hemiLight.position.set(0, 35, 0);
   scene.add(hemiLight);
 
-  // Primary golden directional sun casting crisp 1024x1024 shadows over [-16..16, -20..20]
-  const sunLight = new THREE.DirectionalLight(0xfff1d2, 2.2);
+  // Primary golden directional sun (no heavy real-time shadowMap double-pass; baked contact shadows ground castles & units!)
+  const sunLight = new THREE.DirectionalLight(0xfff1d2, 2.15);
   sunLight.position.set(13, 28, 12);
-  sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(1024, 1024);
-  sunLight.shadow.camera.left = -16;
-  sunLight.shadow.camera.right = 16;
-  sunLight.shadow.camera.top = 20;
-  sunLight.shadow.camera.bottom = -20;
-  sunLight.shadow.camera.near = 4;
-  sunLight.shadow.camera.far = 75;
-  sunLight.shadow.bias = -0.0008;
-  sunLight.shadow.normalBias = 0.04;
-  sunLight.shadow.camera.updateProjectionMatrix();
+  sunLight.castShadow = false;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
@@ -1958,15 +1947,38 @@ export function createArenaWorld(scene, textures) {
     { id: 'p-king', team: 'player', kind: 'king', gx: 9.0, gy: 29.3 },
   ];
 
+  const castleShadowMat = new THREE.MeshBasicMaterial({
+    color: 0x09160a,
+    transparent: true,
+    opacity: 0.34,
+    depthWrite: false,
+  });
+
   const towerMap = new Map();
   const towerList = [];
   for (const spec of towerSpecs) {
     const tObj = buildTower(spec, textures, shared);
-    // Batch static castle masonry & ruined rubble inside each tower (keeps animated King/Princess/Cannon/banners intact!)
+
+    // Baked soft ground contact shadow under castle (replaces expensive real-time shadowMap pass!)
+    const sw = spec.kind === 'king' ? 4.35 : 3.45;
+    const sh = spec.kind === 'king' ? 4.15 : 3.35;
+    const shadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(sw, sh), castleShadowMat);
+    shadowPlane.rotation.x = -Math.PI / 2;
+    shadowPlane.position.set(-0.36, 0.025, -0.32);
+    tObj.aliveGroup.add(shadowPlane);
+
+    // Batch static castle masonry, ruined rubble, AND Princess/King defender sub-meshes!
     const tSkip = new Set();
+    tSkip.add(shadowPlane);
     if (tObj.bannerPivots) tObj.bannerPivots.forEach((bp) => tSkip.add(bp));
-    if (tObj.princess && tObj.princess.group) tSkip.add(tObj.princess.group);
-    if (tObj.king && tObj.king.group) tSkip.add(tObj.king.group);
+    if (tObj.princess && tObj.princess.group) {
+      tSkip.add(tObj.princess.group);
+      batchHeroRig(tObj.princess.group);
+    }
+    if (tObj.king && tObj.king.group) {
+      tSkip.add(tObj.king.group);
+      batchHeroRig(tObj.king.group);
+    }
     if (tObj.cannon && tObj.cannon.group) tSkip.add(tObj.cannon.group);
     batchStaticByMaterial(tObj.aliveGroup, tSkip);
     batchStaticByMaterial(tObj.ruinedGroup, null);

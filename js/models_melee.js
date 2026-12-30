@@ -8,8 +8,9 @@
      +X = character LEFT, -X = character RIGHT
    ========================================================================== */
 
-import * as THREE from '../vendor/three.module.min.js';
-import { batchHeroRig } from './optimize3d.js';
+import * as _THREE from '../vendor/three.module.min.js';
+import { batchHeroRig, wrapLowPolyTHREE } from './optimize3d.js';
+const THREE = wrapLowPolyTHREE(_THREE);
 
 export const MELEE_IDS = [
   'knight',

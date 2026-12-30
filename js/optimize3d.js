@@ -175,16 +175,107 @@ export function batchStaticByMaterial(root, skipSet) {
 }
 
 /**
+ * Lightweight Three.js proxy that caps high-segment geometry subdivisions on
+ * hero rigs (e.g. 24-seg spheres -> 8-seg smooth spheres), cutting triangle
+ * count by 6x-10x with zero silhouette loss at Clash Royale camera distance.
+ */
+export function wrapLowPolyTHREE(T) {
+  return new Proxy(T, {
+    get(target, prop) {
+      if (prop === 'SphereGeometry') {
+        return function LowSphere(r, ws = 8, hs = 6, phiStart, phiLen, thetaStart, thetaLen) {
+          return new target.SphereGeometry(
+            r,
+            Math.max(6, Math.min(ws || 8, 8)),
+            Math.max(5, Math.min(hs || 6, 6)),
+            phiStart,
+            phiLen,
+            thetaStart,
+            thetaLen
+          );
+        };
+      }
+      if (prop === 'CapsuleGeometry') {
+        return function LowCapsule(r, l, capSegs = 2, radSegs = 6) {
+          return new target.CapsuleGeometry(
+            r,
+            l,
+            Math.max(2, Math.min(capSegs || 2, 2)),
+            Math.max(6, Math.min(radSegs || 6, 7))
+          );
+        };
+      }
+      if (prop === 'CylinderGeometry') {
+        return function LowCylinder(rt, rb, h, radSegs = 8, hSegs = 1, openEnded, thetaStart, thetaLen) {
+          return new target.CylinderGeometry(
+            rt,
+            rb,
+            h,
+            Math.max(6, Math.min(radSegs || 8, 8)),
+            1,
+            openEnded,
+            thetaStart,
+            thetaLen
+          );
+        };
+      }
+      if (prop === 'ConeGeometry') {
+        return function LowCone(r, h, radSegs = 8, hSegs = 1, openEnded, thetaStart, thetaLen) {
+          return new target.ConeGeometry(
+            r,
+            h,
+            Math.max(5, Math.min(radSegs || 8, 8)),
+            1,
+            openEnded,
+            thetaStart,
+            thetaLen
+          );
+        };
+      }
+      if (prop === 'TorusGeometry') {
+        return function LowTorus(r, tube, radSegs = 5, tubSegs = 10, arc) {
+          return new target.TorusGeometry(
+            r,
+            tube,
+            Math.max(4, Math.min(radSegs || 5, 5)),
+            Math.max(8, Math.min(tubSegs || 10, 10)),
+            arc
+          );
+        };
+      }
+      if (prop === 'LatheGeometry') {
+        return function LowLathe(pts, segs = 10, phiStart, phiLen) {
+          return new target.LatheGeometry(
+            pts,
+            Math.max(7, Math.min(segs || 10, 10)),
+            phiStart,
+            phiLen
+          );
+        };
+      }
+      if (prop === 'ExtrudeGeometry') {
+        return function LowExtrude(shapes, opts) {
+          const o = opts ? Object.assign({}, opts) : {};
+          if (o.curveSegments !== undefined) o.curveSegments = Math.max(3, Math.min(o.curveSegments, 5));
+          else o.curveSegments = 5;
+          if (o.bevelSegments !== undefined) o.bevelSegments = Math.max(1, Math.min(o.bevelSegments, 1));
+          return new target.ExtrudeGeometry(shapes, o);
+        };
+      }
+      return target[prop];
+    },
+  });
+}
+
+/**
  * Merges static direct child meshes inside EVERY animated bone Group of a 3D hero rig
- * into 1 single vertex-colored MeshLambertMaterial mesh per bone!
- * Reduces 60-109 draw calls per hero down to ~6-10 draw calls while keeping 100% of
- * skeletal walk/attack/wing/wheel animations and hit-flashes working identically.
+ * into 1 single smooth vertex-colored MeshLambertMaterial mesh per bone!
  */
 export function batchHeroRig(root, extraDynamicMeshes) {
   const skip = new Set(extraDynamicMeshes || []);
   const sharedVertexMat = new THREE.MeshLambertMaterial({
     vertexColors: true,
-    flatShading: true,
+    flatShading: false,
   });
 
   const rigMaterials = [sharedVertexMat];

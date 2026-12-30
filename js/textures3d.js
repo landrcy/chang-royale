@@ -24,7 +24,7 @@ function makeCanvas(w, h) {
   return canvas;
 }
 
-function finalizeTexture(canvas, { isColor = true, repeat = true } = {}) {
+function finalizeTexture(canvas, { isColor = true, repeat = true, anisotropy = 2 } = {}) {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   if (repeat) {
@@ -34,10 +34,10 @@ function finalizeTexture(canvas, { isColor = true, repeat = true } = {}) {
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
   }
-  // Crisp NearestFilter for low-HD retro-modern pixelated 3D style & fast GPU bandwidth
-  tex.magFilter = THREE.NearestFilter;
-  tex.minFilter = THREE.NearestFilter;
-  tex.generateMipmaps = false;
+  tex.anisotropy = anisotropy;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
   tex.needsUpdate = true;
   return tex;
 }
