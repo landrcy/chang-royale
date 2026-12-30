@@ -153,19 +153,19 @@ export class ArenaRenderer3D {
     this.animT = 0;
     this.lastEngineRef = null;
 
-    // Three.js WebGL Renderer
+    // Three.js WebGL Renderer — Low-HD Pixelated 3D (antialias: false for razor-sharp pixels + huge FPS boost!)
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.webglCanvas,
-      antialias: true,
+      antialias: false,
       alpha: false,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(this.dpr);
+    this.renderer.setPixelRatio(1);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.BasicShadowMap;
 
     // Main Arena Scene & Camera
     this.scene = new THREE.Scene();
@@ -177,17 +177,18 @@ export class ArenaRenderer3D {
     this.raycaster = new THREE.Raycaster();
     this.groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
-    // Procedural PBR Textures, Atmosphere Lighting, 3D Castle Arena & VFX
+    // Procedural Pixelated Textures, Atmosphere Lighting, 3D Castle Arena & VFX
     this.textures = createTextures();
     this.lighting = createEnvironmentLighting(this.scene, this.renderer);
     this.world = createArenaWorld(this.scene, this.textures);
     this.vfx = new VFXManager(this.scene, this.textures);
 
-    // Live 3D Units container & registry
+    // Live 3D Units container, active registry & zero-GC rig pool
     this.unitsGroup = new THREE.Group();
     this.unitsGroup.name = 'UnitsRoot';
     this.scene.add(this.unitsGroup);
-    this.unitRigs = new Map(); // unit.id -> { wrapper, rig, groundRing, chargeRing, stunRing, rotY, cardId, team }
+    this.unitRigs = new Map();
+    this.rigPool = new Map(); // `${cardId}:${team}` -> array of recycled rig wrappers
 
     // Shared small ring geometries for unit turf markers
     this._unitGeo = {
@@ -381,8 +382,11 @@ export class ArenaRenderer3D {
     this.cssH = h;
     this.dpr = dpr;
 
-    this.renderer.setPixelRatio(dpr);
-    this.renderer.setSize(w, h, false);
+    // Crisp Low-HD Pixelated 3D resolution (~220px wide -> retro-HD pixel aesthetic + 12x lower GPU fill-rate!)
+    const lowW = Math.max(176, Math.min(240, Math.round(w * 0.46)));
+    const lowH = Math.max(176, Math.round(lowW * (h / w)));
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(lowW, lowH, false);
 
     if (this.hudCanvas) {
       this.hudCanvas.width = Math.round(w * dpr);
@@ -568,54 +572,68 @@ export class ArenaRenderer3D {
       const targetRotY = Math.PI * 0.5 - (typeof u.facing === 'number' ? u.facing : 0);
 
       if (!rec) {
-        const rig = this._buildRigForCard(u.cardId, u.team);
-        const wrapper = new THREE.Group();
+        const poolKey = `${u.cardId}:${u.team}`;
+        const bucket = this.rigPool.get(poolKey);
+        if (bucket && bucket.length > 0) {
+          rec = bucket.pop();
+          rec.rotY = targetRotY;
+          rec.rig.root.rotation.y = targetRotY;
+          rec.rig.root.scale.setScalar(1);
+          if (typeof rec.rig.setHitFlash === 'function') rec.rig.setHitFlash(false);
+          rec.stunRing.visible = false;
+          if (rec.chargeRing) rec.chargeRing.visible = false;
+          this.unitsGroup.add(rec.wrapper);
+        } else {
+          const rig = this._buildRigForCard(u.cardId, u.team);
+          const wrapper = new THREE.Group();
 
-        // Ground shadow blob + crisp team ring pinned to turf height
-        const baseMarker = new THREE.Group();
-        const rRad = Math.max(0.42, (u.radius || 0.5) * 1.18);
+          // Ground shadow blob + crisp team ring pinned to turf height
+          const baseMarker = new THREE.Group();
+          const rRad = Math.max(0.42, (u.radius || 0.5) * 1.18);
 
-        const shadowBlob = new THREE.Mesh(this._unitGeo.shadowDisc, this._unitMat.shadowBlob);
-        shadowBlob.scale.setScalar(rRad * 1.05);
-        shadowBlob.position.y = 0.025;
+          const shadowBlob = new THREE.Mesh(this._unitGeo.shadowDisc, this._unitMat.shadowBlob);
+          shadowBlob.scale.setScalar(rRad * 1.05);
+          shadowBlob.position.y = 0.025;
 
-        const ringMat = u.card && u.card.signature
-          ? this._unitMat.ringSignature
-          : u.team === 'player'
-            ? this._unitMat.ringPlayer
-            : this._unitMat.ringEnemy;
-        const groundRing = new THREE.Mesh(this._unitGeo.teamRing, ringMat);
-        groundRing.scale.setScalar(rRad);
-        groundRing.position.y = 0.036;
-        baseMarker.add(shadowBlob, groundRing);
+          const ringMat = u.card && u.card.signature
+            ? this._unitMat.ringSignature
+            : u.team === 'player'
+              ? this._unitMat.ringPlayer
+              : this._unitMat.ringEnemy;
+          const groundRing = new THREE.Mesh(this._unitGeo.teamRing, ringMat);
+          groundRing.scale.setScalar(rRad);
+          groundRing.position.y = 0.036;
+          baseMarker.add(shadowBlob, groundRing);
 
-        // Optional Grand Chang golden charge aura ring
-        let chargeRing = null;
-        if (u.cardId === 'grand_chang') {
-          chargeRing = new THREE.Mesh(this._unitGeo.chargeRing, this._unitMat.chargeGold);
-          chargeRing.scale.setScalar(rRad * 1.15);
-          chargeRing.position.y = 0.048;
-          chargeRing.visible = false;
-          baseMarker.add(chargeRing);
+          // Optional Grand Chang golden charge aura ring
+          let chargeRing = null;
+          if (u.cardId === 'grand_chang') {
+            chargeRing = new THREE.Mesh(this._unitGeo.chargeRing, this._unitMat.chargeGold);
+            chargeRing.scale.setScalar(rRad * 1.15);
+            chargeRing.position.y = 0.048;
+            chargeRing.visible = false;
+            baseMarker.add(chargeRing);
+          }
+
+          // Stun halo ring hovering near head when stunned
+          const stunRing = new THREE.Mesh(this._unitGeo.stunRing, this._unitMat.stunViolet);
+          stunRing.visible = false;
+          stunRing.position.y = (rig.headHeight || 1.7) + 0.15;
+
+          wrapper.add(baseMarker, rig.root, stunRing);
+          rig.root.rotation.y = targetRotY;
+          this.unitsGroup.add(wrapper);
+
+          rec = {
+            poolKey,
+            wrapper,
+            baseMarker,
+            rig,
+            chargeRing,
+            stunRing,
+            rotY: targetRotY,
+          };
         }
-
-        // Stun halo ring hovering near head when stunned
-        const stunRing = new THREE.Mesh(this._unitGeo.stunRing, this._unitMat.stunViolet);
-        stunRing.visible = false;
-        stunRing.position.y = (rig.headHeight || 1.7) + 0.15;
-
-        wrapper.add(baseMarker, rig.root, stunRing);
-        rig.root.rotation.y = targetRotY;
-        this.unitsGroup.add(wrapper);
-
-        rec = {
-          wrapper,
-          baseMarker,
-          rig,
-          chargeRing,
-          stunRing,
-          rotY: targetRotY,
-        };
         this.unitRigs.set(u.id, rec);
       }
 
@@ -670,11 +688,17 @@ export class ArenaRenderer3D {
       }
     }
 
-    // Dispose and remove dead units cleanly
+    // Recycle dead units into pool for instant zero-lag reuse!
     for (const [id, rec] of this.unitRigs) {
       if (!activeIds.has(id)) {
         this.unitsGroup.remove(rec.wrapper);
-        this._disposeRigObject(rec.rig.root);
+        const bucket = this.rigPool.get(rec.poolKey) || [];
+        if (bucket.length < 10) {
+          bucket.push(rec);
+          this.rigPool.set(rec.poolKey, bucket);
+        } else {
+          this._disposeRigObject(rec.rig.root);
+        }
         this.unitRigs.delete(id);
       }
     }
@@ -683,7 +707,13 @@ export class ArenaRenderer3D {
   _clearUnits() {
     for (const [, rec] of this.unitRigs) {
       this.unitsGroup.remove(rec.wrapper);
-      this._disposeRigObject(rec.rig.root);
+      const bucket = this.rigPool.get(rec.poolKey) || [];
+      if (bucket.length < 10) {
+        bucket.push(rec);
+        this.rigPool.set(rec.poolKey, bucket);
+      } else {
+        this._disposeRigObject(rec.rig.root);
+      }
     }
     this.unitRigs.clear();
   }
@@ -1154,8 +1184,8 @@ export class ArenaRenderer3D {
      ------------------------------------------------------------------------ */
   renderCardPortraits() {
     const portraits = {};
-    const captureSize = 224;
-    const outputSize = 160;
+    const captureSize = 68;
+    const outputSize = 68;
 
     // Save current renderer state so we restore seamlessly
     const prevSize = new THREE.Vector2();
@@ -1168,6 +1198,7 @@ export class ArenaRenderer3D {
     outCanvas.width = outputSize;
     outCanvas.height = outputSize;
     const outCtx = outCanvas.getContext('2d');
+    outCtx.imageSmoothingEnabled = false;
 
     // Dedicated Studio Scene with dramatic 3-point hero lighting & PMREM reflections
     const studioScene = new THREE.Scene();

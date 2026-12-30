@@ -524,6 +524,8 @@ button {
   width: 100%;
   height: 100%;
   touch-action: none;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
 }
 
 #hudCanvas {
@@ -768,6 +770,8 @@ button {
   pointer-events: none;
   user-select: none;
   -webkit-user-drag: none;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
 }
 
 .cost-pip {

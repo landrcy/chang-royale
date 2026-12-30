@@ -187,15 +187,9 @@ export class VFXManager {
     this.particles = [];
     this.transients = [];
 
-    // Fixed pool of 3 reusable dynamic PointLights (zero shader recompiles!)
+    // Zero dynamic PointLights for locked 60fps on mobile/laptop (emissive halos handle VFX glow!)
     this.lightPool = [];
     this.lightRequests = [];
-    for (let i = 0; i < 3; i++) {
-      const pl = new THREE.PointLight(0xff8822, 0, 14, 1.7);
-      pl.position.set(0, -30, 0);
-      this.group.add(pl);
-      this.lightPool.push(pl);
-    }
 
     this._initSharedAssets();
   }

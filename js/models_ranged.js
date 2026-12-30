@@ -5,6 +5,7 @@
    ========================================================================== */
 
 import * as THREE from '../vendor/three.module.min.js';
+import { batchHeroRig } from './optimize3d.js';
 
 export const RANGED_IDS = [
   'archers',
@@ -598,12 +599,14 @@ function buildArchersRig(team) {
     stringMat,
     { noShadow: true }
   );
+  topString.userData.dynamic = true;
   const botString = addMesh(
     bowGroup,
     new THREE.CylinderGeometry(0.006, 0.006, 1.0, 6),
     stringMat,
     { noShadow: true }
   );
+  botString.userData.dynamic = true;
 
   // Nocked steel-tipped arrow ready on bowstring!
   const nockedArrow = buildArrowMesh(woodMat, steelMat, brassMat, fletchMat, 0.76, 0.013);
@@ -2488,24 +2491,40 @@ function buildInfernoRig(team) {
    -------------------------------------------------------------------------- */
 
 export function buildRangedRig(cardId, team = 'player') {
+  let rig;
   switch (cardId) {
     case 'archers':
-      return buildArchersRig(team);
+      rig = buildArchersRig(team);
+      break;
     case 'musketeer':
-      return buildMusketeerRig(team);
+      rig = buildMusketeerRig(team);
+      break;
     case 'drake':
-      return buildDrakeRig(team);
+      rig = buildDrakeRig(team);
+      break;
     case 'minions':
-      return buildMinionsRig(team);
+      rig = buildMinionsRig(team);
+      break;
     case 'wizard':
-      return buildWizardRig(team);
+      rig = buildWizardRig(team);
+      break;
     case 'cannon':
-      return buildCannonRig(team);
+      rig = buildCannonRig(team);
+      break;
     case 'inferno':
-      return buildInfernoRig(team);
+      rig = buildInfernoRig(team);
+      break;
     default:
-      return buildArchersRig(team);
+      rig = buildArchersRig(team);
+      break;
   }
+  const origFlash = rig.setHitFlash;
+  const opt = batchHeroRig(rig.root);
+  rig.setHitFlash = (active) => {
+    opt.setHitFlash(active);
+    if (origFlash) origFlash(active);
+  };
+  return rig;
 }
 
 /* --------------------------------------------------------------------------

@@ -9,6 +9,7 @@
    ========================================================================== */
 
 import * as THREE from '../vendor/three.module.min.js';
+import { batchHeroRig } from './optimize3d.js';
 
 export const MELEE_IDS = [
   'knight',
@@ -2550,6 +2551,7 @@ function buildChangCannon(team) {
     return makeExtrude(s, 0.016, 0.004, 0.004, 1);
   });
   const pennant = addMesh(mast, pennantGeo, pal.clothBright, 0, 1.20, 0, 0, Math.PI * 0.5, 0);
+  pennant.userData.dynamic = true;
 
   // Slight forward pushing lean in default pose
   engTorso.rotation.x = 0.22;
@@ -2615,5 +2617,12 @@ const BUILDERS = {
 
 export function buildMeleeRig(cardId, team = 'player') {
   const fn = BUILDERS[cardId] || buildKnight;
-  return fn(team);
+  const rig = fn(team);
+  const origFlash = rig.setHitFlash;
+  const opt = batchHeroRig(rig.root);
+  rig.setHitFlash = (active) => {
+    opt.setHitFlash(active);
+    if (origFlash) origFlash(active);
+  };
+  return rig;
 }

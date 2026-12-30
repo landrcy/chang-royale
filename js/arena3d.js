@@ -7,6 +7,7 @@
    ========================================================================== */
 
 import * as THREE from '../vendor/three.module.min.js';
+import { batchStaticByMaterial } from './optimize3d.js';
 
 const GRID_HALF_X = 9.0;
 const GRID_HALF_Z = 16.0;
@@ -183,7 +184,7 @@ function buildProceduralEnvMap(renderer, mode) {
 export function createEnvironmentLighting(scene, renderer) {
   if (renderer && renderer.shadowMap) {
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.BasicShadowMap;
   }
 
   const daySkyTex = buildSkyTexture('day');
@@ -192,7 +193,7 @@ export function createEnvironmentLighting(scene, renderer) {
   const nightEnvMap = buildProceduralEnvMap(renderer, 'night');
 
   // Rich sky dome backdrop
-  const skyGeo = new THREE.SphereGeometry(118, 24, 16);
+  const skyGeo = new THREE.SphereGeometry(118, 16, 12);
   const skyMat = new THREE.MeshBasicMaterial({
     map: daySkyTex,
     side: THREE.BackSide,
@@ -204,23 +205,23 @@ export function createEnvironmentLighting(scene, renderer) {
   scene.add(skyDome);
 
   // Hemisphere ambient fill
-  const hemiLight = new THREE.HemisphereLight(0xbbe0ff, 0x4b6e35, 0.96);
+  const hemiLight = new THREE.HemisphereLight(0xbbe0ff, 0x4b6e35, 1.05);
   hemiLight.position.set(0, 35, 0);
   scene.add(hemiLight);
 
-  // Primary golden directional sun casting crisp 2048x2048 shadows over [-16..16, -20..20]
-  const sunLight = new THREE.DirectionalLight(0xfff1d2, 2.25);
+  // Primary golden directional sun casting crisp 1024x1024 shadows over [-16..16, -20..20]
+  const sunLight = new THREE.DirectionalLight(0xfff1d2, 2.2);
   sunLight.position.set(13, 28, 12);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.mapSize.set(1024, 1024);
   sunLight.shadow.camera.left = -16;
   sunLight.shadow.camera.right = 16;
   sunLight.shadow.camera.top = 20;
   sunLight.shadow.camera.bottom = -20;
   sunLight.shadow.camera.near = 4;
   sunLight.shadow.camera.far = 75;
-  sunLight.shadow.bias = -0.0005;
-  sunLight.shadow.normalBias = 0.03;
+  sunLight.shadow.bias = -0.0008;
+  sunLight.shadow.normalBias = 0.04;
   sunLight.shadow.camera.updateProjectionMatrix();
   scene.add(sunLight);
   scene.add(sunLight.target);
@@ -1311,83 +1312,47 @@ export function createArenaWorld(scene, textures) {
   textures.waterMap.repeat.set(8, 1.25);
   textures.waterBump.repeat.set(8, 1.25);
 
-  /* ---- Shared PBR Materials & Geometries ---- */
+  /* ---- Shared Fast Low-HD Materials & Geometries ---- */
   const shared = {
-    turfMat: new THREE.MeshStandardMaterial({
+    turfMat: new THREE.MeshLambertMaterial({
       map: textures.grassMap,
-      bumpMap: textures.grassBump,
-      bumpScale: 0.06,
-      roughness: 0.88,
-      metalness: 0.0,
     }),
-    outerGrassMat: new THREE.MeshStandardMaterial({
+    outerGrassMat: new THREE.MeshLambertMaterial({
       map: textures.grassMap,
-      bumpMap: textures.grassBump,
-      bumpScale: 0.05,
       color: 0x7cb05b,
-      roughness: 0.92,
-      metalness: 0.0,
     }),
-    pathMat: new THREE.MeshStandardMaterial({
+    pathMat: new THREE.MeshLambertMaterial({
       map: textures.dirtPathMap,
-      roughness: 0.86,
-      metalness: 0.02,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     }),
-    stoneMat: new THREE.MeshStandardMaterial({
+    stoneMat: new THREE.MeshLambertMaterial({
       map: textures.stoneMap,
-      bumpMap: textures.stoneBump,
-      bumpScale: 0.08,
       color: 0xd4d0c8,
-      roughness: 0.85,
-      metalness: 0.05,
     }),
-    stoneLightMat: new THREE.MeshStandardMaterial({
+    stoneLightMat: new THREE.MeshLambertMaterial({
       map: textures.stoneMap,
-      bumpMap: textures.stoneBump,
-      bumpScale: 0.05,
       color: 0xe6e1d5,
-      roughness: 0.80,
-      metalness: 0.06,
     }),
-    stoneDarkMat: new THREE.MeshStandardMaterial({
+    stoneDarkMat: new THREE.MeshLambertMaterial({
       map: textures.stoneMap,
-      bumpMap: textures.stoneBump,
-      bumpScale: 0.09,
       color: 0x8d939c,
-      roughness: 0.88,
-      metalness: 0.06,
     }),
-    woodMat: new THREE.MeshStandardMaterial({
+    woodMat: new THREE.MeshLambertMaterial({
       map: textures.woodMap,
-      bumpMap: textures.woodBump || null,
-      bumpScale: 0.05,
-      roughness: 0.78,
-      metalness: 0.04,
     }),
-    woodDarkMat: new THREE.MeshStandardMaterial({
+    woodDarkMat: new THREE.MeshLambertMaterial({
       map: textures.woodMap,
-      bumpMap: textures.woodBump || null,
-      bumpScale: 0.05,
       color: 0x8b6b52,
-      roughness: 0.82,
-      metalness: 0.05,
     }),
-    waterMat: new THREE.MeshStandardMaterial({
+    waterMat: new THREE.MeshLambertMaterial({
       map: textures.waterMap,
-      bumpMap: textures.waterBump,
-      bumpScale: 0.08,
-      roughness: 0.14,
-      metalness: 0.22,
       transparent: true,
       opacity: 0.90,
     }),
-    riverbedMat: new THREE.MeshStandardMaterial({
+    riverbedMat: new THREE.MeshLambertMaterial({
       color: 0x164458,
-      roughness: 0.94,
-      metalness: 0.02,
     }),
     foamMat: new THREE.MeshStandardMaterial({
       color: 0xdaf6ff,
@@ -1912,19 +1877,8 @@ export function createArenaWorld(scene, textures) {
     torches.push(torch);
   });
 
+  // Keep glowing animated torch flames (zero costly per-pixel PointLights!)
   const torchLights = [];
-  const torchLightCoords = [
-    [-8.6, 2.7, -8.5],
-    [8.6, 2.7, -8.5],
-    [-8.6, 2.7, 8.5],
-    [8.6, 2.7, 8.5],
-  ];
-  torchLightCoords.forEach(([lx, ly, lz], idx) => {
-    const pl = new THREE.PointLight(0xff9636, 0.8, 16, 1.7);
-    pl.position.set(lx, ly, lz);
-    group.add(pl);
-    torchLights.push({ light: pl, phase: idx * 1.9 });
-  });
 
   // Fluttering Royal Cloth Pennants along stadium walls
   const pennants = [];
@@ -2008,10 +1962,28 @@ export function createArenaWorld(scene, textures) {
   const towerList = [];
   for (const spec of towerSpecs) {
     const tObj = buildTower(spec, textures, shared);
+    // Batch static castle masonry & ruined rubble inside each tower (keeps animated King/Princess/Cannon/banners intact!)
+    const tSkip = new Set();
+    if (tObj.bannerPivots) tObj.bannerPivots.forEach((bp) => tSkip.add(bp));
+    if (tObj.princess && tObj.princess.group) tSkip.add(tObj.princess.group);
+    if (tObj.king && tObj.king.group) tSkip.add(tObj.king.group);
+    if (tObj.cannon && tObj.cannon.group) tSkip.add(tObj.cannon.group);
+    batchStaticByMaterial(tObj.aliveGroup, tSkip);
+    batchStaticByMaterial(tObj.ruinedGroup, null);
+
     group.add(tObj.root);
     towerMap.set(spec.id, tObj);
     towerList.push(tObj);
   }
+
+  // Batch ~1000 static stadium walls, merlons, bridges, trees, boulders & turf into ~14 draw calls!
+  const stadiumSkip = new Set();
+  stadiumSkip.add(waterMesh);
+  for (let i = 0; i < foamStrips.length; i++) stadiumSkip.add(foamStrips[i].mesh);
+  for (let i = 0; i < torches.length; i++) stadiumSkip.add(torches[i].group);
+  for (let i = 0; i < pennants.length; i++) stadiumSkip.add(pennants[i].group);
+  for (let i = 0; i < towerList.length; i++) stadiumSkip.add(towerList[i].root);
+  batchStaticByMaterial(group, stadiumSkip);
 
   /* ---- 7. HELPER: getTowerTopWorldPos(tower) ---- */
   function getTowerTopWorldPos(tower) {
