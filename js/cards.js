@@ -474,37 +474,37 @@
     'minions',
   ];
 
-  // 3 Paper & Ink Trophy Arenas
+  // 3 Royal 3D Trophy Arenas
   const ARENAS = [
     {
       id: 'drafting',
       index: 1,
-      name: 'Drafting Room',
+      name: 'Royal Courtyard',
       minTrophies: 0,
       roman: 'I',
       aiSkill: 0.72,
       bridgeStyle: 'plank',
-      watermark: 'GRID · 18×32',
+      watermark: 'ROYAL COURTYARD',
     },
     {
       id: 'ink_court',
       index: 2,
-      name: 'Ink Court',
+      name: 'Grand Bastion',
       minTrophies: 300,
       roman: 'II',
       aiSkill: 0.86,
       bridgeStyle: 'arch',
-      watermark: 'COURT · LLC',
+      watermark: 'GRAND BASTION',
     },
     {
       id: 'grand_chang',
       index: 3,
-      name: 'Grand Chang',
+      name: 'Chang Citadel',
       minTrophies: 700,
       roman: 'III',
       aiSkill: 0.96,
       bridgeStyle: 'fortress',
-      watermark: 'CHANG ROYALE',
+      watermark: 'CHANG CITADEL',
     },
   ];
 
